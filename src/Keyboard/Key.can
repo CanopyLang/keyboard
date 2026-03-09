@@ -1,0 +1,631 @@
+module Keyboard.Key exposing
+  ( Key(..)
+  , Modifier(..)
+  , KeyCombo
+  , Platform(..)
+  , key
+  , combo
+  , comboWith
+  , resolvePrimary
+  , displayCombo
+  , displayKey
+  , displayModifier
+  , parseCombo
+  , keyFromString
+  , comboEqual
+  , modifierEqual
+  , keyEqual
+  , platformFromString
+  , sortModifiers
+  , normalizeModifiers
+  )
+
+{-| Types and functions for keyboard keys, modifiers, and key combinations.
+
+This module provides the fundamental building blocks for keyboard shortcuts:
+keys, modifiers, and key combinations (a key with zero or more modifiers).
+
+Platform awareness is built in: `PrimaryModifier` resolves to Meta (Cmd) on
+macOS and Control on Windows/Linux, so shortcuts can be defined once and work
+correctly across platforms.
+
+# Keys
+@docs Key, key, keyFromString, displayKey
+
+# Modifiers
+@docs Modifier, resolvePrimary, displayModifier
+
+# Key Combinations
+@docs KeyCombo, combo, comboWith, displayCombo, parseCombo
+
+# Platform
+@docs Platform, platformFromString
+
+# Comparison
+@docs keyEqual, modifierEqual, comboEqual, sortModifiers, normalizeModifiers
+-}
+
+import Char
+import String
+
+
+{-| A keyboard key, either a named special key or a character.
+Uses KeyboardEvent.key values for character-based matching.
+-}
+type Key
+    = Character Char
+    | Enter
+    | Escape
+    | Tab
+    | Backspace
+    | Delete
+    | Space
+    | ArrowUp
+    | ArrowDown
+    | ArrowLeft
+    | ArrowRight
+    | Home
+    | End
+    | PageUp
+    | PageDown
+    | F1
+    | F2
+    | F3
+    | F4
+    | F5
+    | F6
+    | F7
+    | F8
+    | F9
+    | F10
+    | F11
+    | F12
+
+
+{-| A modifier key. PrimaryModifier is platform-aware:
+resolves to Meta (Cmd) on macOS, Control on Windows/Linux.
+-}
+type Modifier
+    = Control
+    | Shift
+    | Alt
+    | Meta
+    | PrimaryModifier
+
+
+{-| A key combination: a key with zero or more modifiers.
+This represents a single keypress (not a sequence).
+-}
+type alias KeyCombo =
+    { key : Key
+    , modifiers : List Modifier
+    }
+
+
+{-| The user's platform, detected from the browser.
+Used to resolve PrimaryModifier and display platform-appropriate
+modifier names (e.g., "Cmd" on macOS vs "Ctrl" on Windows).
+-}
+type Platform
+    = MacOS
+    | Windows
+    | Linux
+    | Other
+
+
+{-| Create a Key from a character.
+The character is normalized to uppercase for consistent matching.
+
+    key 'k' == Character 'K'
+    key 'S' == Character 'S'
+-}
+key : Char -> Key
+key c =
+    Character (Char.toUpper c)
+
+
+{-| Create a KeyCombo from a Key with no modifiers.
+
+    combo (key 's') == { key = Character 'S', modifiers = [] }
+    combo Enter == { key = Enter, modifiers = [] }
+-}
+combo : Key -> KeyCombo
+combo k =
+    { key = k, modifiers = [] }
+
+
+{-| Create a KeyCombo from a Key with modifiers.
+
+    comboWith [ PrimaryModifier ] (key 's')
+    -- { key = Character 'S', modifiers = [ PrimaryModifier ] }
+-}
+comboWith : List Modifier -> Key -> KeyCombo
+comboWith mods k =
+    { key = k, modifiers = mods }
+
+
+{-| Resolve PrimaryModifier to the concrete modifier for a platform.
+On macOS, PrimaryModifier becomes Meta (Cmd). On all other platforms,
+it becomes Control.
+
+    resolvePrimary MacOS PrimaryModifier == Meta
+    resolvePrimary Windows PrimaryModifier == Control
+    resolvePrimary Linux Control == Control
+-}
+resolvePrimary : Platform -> Modifier -> Modifier
+resolvePrimary plat modifier =
+    case modifier of
+        PrimaryModifier ->
+            case plat of
+                MacOS ->
+                    Meta
+
+                _ ->
+                    Control
+
+        _ ->
+            modifier
+
+
+{-| Display a key as a human-readable string.
+
+    displayKey Enter == "Enter"
+    displayKey (Character 'S') == "S"
+    displayKey ArrowUp == "Up"
+-}
+displayKey : Key -> String
+displayKey k =
+    case k of
+        Character c ->
+            String.fromChar c
+
+        Enter ->
+            "Enter"
+
+        Escape ->
+            "Esc"
+
+        Tab ->
+            "Tab"
+
+        Backspace ->
+            "Backspace"
+
+        Delete ->
+            "Delete"
+
+        Space ->
+            "Space"
+
+        ArrowUp ->
+            "Up"
+
+        ArrowDown ->
+            "Down"
+
+        ArrowLeft ->
+            "Left"
+
+        ArrowRight ->
+            "Right"
+
+        Home ->
+            "Home"
+
+        End ->
+            "End"
+
+        PageUp ->
+            "PageUp"
+
+        PageDown ->
+            "PageDown"
+
+        F1 ->
+            "F1"
+
+        F2 ->
+            "F2"
+
+        F3 ->
+            "F3"
+
+        F4 ->
+            "F4"
+
+        F5 ->
+            "F5"
+
+        F6 ->
+            "F6"
+
+        F7 ->
+            "F7"
+
+        F8 ->
+            "F8"
+
+        F9 ->
+            "F9"
+
+        F10 ->
+            "F10"
+
+        F11 ->
+            "F11"
+
+        F12 ->
+            "F12"
+
+
+{-| Display a modifier as a human-readable string for the given platform.
+
+    displayModifier MacOS Meta == "Cmd"
+    displayModifier MacOS PrimaryModifier == "Cmd"
+    displayModifier Windows PrimaryModifier == "Ctrl"
+    displayModifier Linux Alt == "Alt"
+-}
+displayModifier : Platform -> Modifier -> String
+displayModifier plat modifier =
+    let
+        resolved =
+            resolvePrimary plat modifier
+    in
+    case resolved of
+        Control ->
+            "Ctrl"
+
+        Shift ->
+            "Shift"
+
+        Alt ->
+            case plat of
+                MacOS ->
+                    "Option"
+
+                _ ->
+                    "Alt"
+
+        Meta ->
+            case plat of
+                MacOS ->
+                    "Cmd"
+
+                _ ->
+                    "Meta"
+
+        PrimaryModifier ->
+            "Ctrl"
+
+
+{-| Assign a sort order to a modifier for consistent display ordering.
+Order: Control/Meta first, then Alt, then Shift.
+-}
+modifierOrder : Modifier -> Int
+modifierOrder modifier =
+    case modifier of
+        Control ->
+            0
+
+        Meta ->
+            1
+
+        PrimaryModifier ->
+            2
+
+        Alt ->
+            3
+
+        Shift ->
+            4
+
+
+{-| Sort modifiers into a canonical display order.
+Control/Meta come first, then Alt, then Shift.
+-}
+sortModifiers : List Modifier -> List Modifier
+sortModifiers mods =
+    List.sortBy modifierOrder mods
+
+
+{-| Display a key combo as a human-readable string for the given platform.
+Modifiers are displayed in a canonical order before the key, joined by "+".
+
+    displayCombo MacOS { key = Character 'S', modifiers = [ PrimaryModifier ] }
+    -- "Cmd+S"
+
+    displayCombo Windows { key = Character 'S', modifiers = [ PrimaryModifier, Shift ] }
+    -- "Ctrl+Shift+S"
+-}
+displayCombo : Platform -> KeyCombo -> String
+displayCombo plat kc =
+    let
+        sortedMods =
+            sortModifiers kc.modifiers
+
+        modStrings =
+            List.map (displayModifier plat) sortedMods
+
+        keyStr =
+            displayKey kc.key
+    in
+    String.join "+" (modStrings ++ [ keyStr ])
+
+
+{-| Parse a key string from a KeyboardEvent.key value into a Key.
+Returns Nothing if the string is not a recognized key name.
+
+    keyFromString "Enter" == Just Enter
+    keyFromString "a" == Just (Character 'A')
+    keyFromString "ArrowUp" == Just ArrowUp
+-}
+keyFromString : String -> Maybe Key
+keyFromString str =
+    case str of
+        "Enter" ->
+            Just Enter
+
+        "Escape" ->
+            Just Escape
+
+        "Tab" ->
+            Just Tab
+
+        "Backspace" ->
+            Just Backspace
+
+        "Delete" ->
+            Just Delete
+
+        " " ->
+            Just Space
+
+        "ArrowUp" ->
+            Just ArrowUp
+
+        "ArrowDown" ->
+            Just ArrowDown
+
+        "ArrowLeft" ->
+            Just ArrowLeft
+
+        "ArrowRight" ->
+            Just ArrowRight
+
+        "Home" ->
+            Just Home
+
+        "End" ->
+            Just End
+
+        "PageUp" ->
+            Just PageUp
+
+        "PageDown" ->
+            Just PageDown
+
+        "F1" ->
+            Just F1
+
+        "F2" ->
+            Just F2
+
+        "F3" ->
+            Just F3
+
+        "F4" ->
+            Just F4
+
+        "F5" ->
+            Just F5
+
+        "F6" ->
+            Just F6
+
+        "F7" ->
+            Just F7
+
+        "F8" ->
+            Just F8
+
+        "F9" ->
+            Just F9
+
+        "F10" ->
+            Just F10
+
+        "F11" ->
+            Just F11
+
+        "F12" ->
+            Just F12
+
+        _ ->
+            case String.uncons str of
+                Just ( c, rest ) ->
+                    if String.isEmpty rest then
+                        Just (Character (Char.toUpper c))
+                    else
+                        Nothing
+
+                Nothing ->
+                    Nothing
+
+
+{-| Parse a modifier string into a Modifier.
+Recognized values: "ctrl", "control", "shift", "alt", "option",
+"meta", "cmd", "command", "primary", "mod".
+-}
+modifierFromString : String -> Maybe Modifier
+modifierFromString str =
+    let
+        lower =
+            String.toLower str
+    in
+    case lower of
+        "ctrl" ->
+            Just Control
+
+        "control" ->
+            Just Control
+
+        "shift" ->
+            Just Shift
+
+        "alt" ->
+            Just Alt
+
+        "option" ->
+            Just Alt
+
+        "meta" ->
+            Just Meta
+
+        "cmd" ->
+            Just Meta
+
+        "command" ->
+            Just Meta
+
+        "primary" ->
+            Just PrimaryModifier
+
+        "mod" ->
+            Just PrimaryModifier
+
+        _ ->
+            Nothing
+
+
+{-| Parse a key combo from a string representation.
+Parts are separated by "+". The last part is the key, all preceding
+parts are modifiers.
+
+    parseCombo "ctrl+shift+k" == Ok { key = Character 'K', modifiers = [ Control, Shift ] }
+    parseCombo "enter" == Ok { key = Enter, modifiers = [] }
+    parseCombo "ctrl+invalid+k" == Err "Unknown modifier: invalid"
+-}
+parseCombo : String -> Result String KeyCombo
+parseCombo str =
+    let
+        parts =
+            String.split "+" (String.trim str)
+    in
+    case List.reverse parts of
+        [] ->
+            Err "Empty key combination"
+
+        keyPart :: modParts ->
+            case keyFromString keyPart of
+                Just k ->
+                    parseModifiers (List.reverse modParts) []
+                        |> Result.map (\mods -> { key = k, modifiers = mods })
+
+                Nothing ->
+                    case keyFromString (String.toUpper keyPart) of
+                        Just k ->
+                            parseModifiers (List.reverse modParts) []
+                                |> Result.map (\mods -> { key = k, modifiers = mods })
+
+                        Nothing ->
+                            Err ("Unknown key: " ++ keyPart)
+
+
+{-| Parse a list of modifier strings, accumulating results.
+Returns Err on the first unrecognized modifier.
+-}
+parseModifiers : List String -> List Modifier -> Result String (List Modifier)
+parseModifiers parts acc =
+    case parts of
+        [] ->
+            Ok (List.reverse acc)
+
+        part :: rest ->
+            case modifierFromString part of
+                Just m ->
+                    parseModifiers rest (m :: acc)
+
+                Nothing ->
+                    Err ("Unknown modifier: " ++ part)
+
+
+{-| Parse a platform string into a Platform value.
+Used internally to convert FFI platform detection results.
+
+    platformFromString "macos" == MacOS
+    platformFromString "windows" == Windows
+    platformFromString "linux" == Linux
+    platformFromString "other" == Other
+-}
+platformFromString : String -> Platform
+platformFromString str =
+    case str of
+        "macos" ->
+            MacOS
+
+        "windows" ->
+            Windows
+
+        "linux" ->
+            Linux
+
+        _ ->
+            Other
+
+
+{-| Check if two keys are equal.
+Uses displayKey for comparison to avoid a large tuple case expression
+that triggers a code generation issue in the compiler.
+-}
+keyEqual : Key -> Key -> Bool
+keyEqual a b =
+    displayKey a == displayKey b
+
+
+{-| Check if two modifiers are equal after resolution is done elsewhere. -}
+modifierEqual : Modifier -> Modifier -> Bool
+modifierEqual a b =
+    modifierOrder a == modifierOrder b
+
+
+{-| Resolve and normalize a list of modifiers for a given platform.
+Resolves PrimaryModifier and removes duplicates.
+-}
+normalizeModifiers : Platform -> List Modifier -> List Modifier
+normalizeModifiers plat mods =
+    let
+        resolved =
+            List.map (resolvePrimary plat) mods
+    in
+    sortModifiers (uniqueModifiers resolved [])
+
+
+{-| Remove duplicate modifiers from a list. -}
+uniqueModifiers : List Modifier -> List Modifier -> List Modifier
+uniqueModifiers remaining acc =
+    case remaining of
+        [] ->
+            List.reverse acc
+
+        m :: rest ->
+            if List.any (\existing -> modifierOrder existing == modifierOrder m) acc then
+                uniqueModifiers rest acc
+            else
+                uniqueModifiers rest (m :: acc)
+
+
+{-| Check if two key combos are equal for a given platform.
+Resolves PrimaryModifier before comparison and ignores modifier order.
+-}
+comboEqual : Platform -> KeyCombo -> KeyCombo -> Bool
+comboEqual plat a b =
+    let
+        normalA =
+            normalizeModifiers plat a.modifiers
+
+        normalB =
+            normalizeModifiers plat b.modifiers
+    in
+    keyEqual a.key b.key
+        && List.length normalA == List.length normalB
+        && List.all (\ma -> List.any (\mb -> modifierOrder ma == modifierOrder mb) normalB) normalA

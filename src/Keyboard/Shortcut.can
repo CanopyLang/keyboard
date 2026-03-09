@@ -1,0 +1,374 @@
+module Keyboard.Shortcut exposing
+  ( Shortcut(..)
+  , Binding
+  , BindingGroup
+  , Conflict
+  , HelpEntry
+  , single
+  , chord
+  , bind
+  , bindSimple
+  , setEnabled
+  , group
+  , detectConflicts
+  , display
+  , helpEntries
+  , groupedHelpEntries
+  , matches
+  , shortcutEqual
+  )
+
+{-| Shortcut definitions, binding combinators, conflict detection,
+and help overlay data generation.
+
+Shortcuts are defined as data (records), not as string parsing. Each shortcut
+specifies a key combination or sequence of key combinations (chord), and is
+paired with an action message, description, and category for help display.
+
+# Shortcut Types
+@docs Shortcut, Binding, BindingGroup, Conflict, HelpEntry
+
+# Building Shortcuts
+@docs single, chord, bind, bindSimple, setEnabled, group
+
+# Matching
+@docs matches, shortcutEqual
+
+# Display
+@docs display, helpEntries, groupedHelpEntries
+
+# Conflict Detection
+@docs detectConflicts
+-}
+
+import Keyboard.Key exposing
+    ( Key(..), Modifier(..), KeyCombo, Platform(..)
+    , displayCombo, comboEqual, keyEqual, normalizeModifiers
+    )
+import String
+
+
+{-| A keyboard shortcut definition. Can be a single key combo
+or a sequence of key combos (chord).
+
+    Single (comboWith [ PrimaryModifier ] (key 's'))  -- Ctrl+S / Cmd+S
+    Chord [ combo (key 'g'), combo (key 'i') ]        -- g then i
+-}
+type Shortcut
+    = Single KeyCombo
+    | Chord (List KeyCombo)
+
+
+{-| A bound shortcut: a shortcut definition paired with the message
+to dispatch when it matches, plus metadata for help display.
+-}
+type alias Binding msg =
+    { shortcut : Shortcut
+    , action : msg
+    , description : String
+    , category : String
+    , enabled : Bool
+    }
+
+
+{-| A group of related shortcut bindings, used for organizing
+the help overlay by section.
+-}
+type alias BindingGroup msg =
+    { name : String
+    , bindings : List (Binding msg)
+    }
+
+
+{-| A conflict between two bindings that share the same shortcut.
+Returned by detectConflicts to help identify overlapping shortcuts.
+-}
+type alias Conflict =
+    { shortcut : Shortcut
+    , description1 : String
+    , description2 : String
+    }
+
+
+{-| Information for rendering a help overlay entry.
+Contains the formatted shortcut display string, description,
+and category for grouping.
+-}
+type alias HelpEntry =
+    { shortcutDisplay : String
+    , description : String
+    , category : String
+    }
+
+
+{-| Create a single-keypress shortcut from a key combination.
+
+    single (comboWith [ PrimaryModifier ] (key 's'))
+-}
+single : KeyCombo -> Shortcut
+single kc =
+    Single kc
+
+
+{-| Create a chord (key sequence) shortcut from a list of key combos.
+The user must press each key combo in order within the chord timeout.
+
+    chord [ combo (key 'g'), combo (key 'i') ]
+-}
+chord : List KeyCombo -> Shortcut
+chord combos =
+    Chord combos
+
+
+{-| Bind a shortcut to a message with metadata.
+The binding is enabled by default.
+
+    bind
+        { shortcut = single (comboWith [ PrimaryModifier ] (key 's'))
+        , action = Save
+        , description = "Save document"
+        , category = "File"
+        }
+-}
+bind :
+    { shortcut : Shortcut
+    , action : msg
+    , description : String
+    , category : String
+    }
+    -> Binding msg
+bind config =
+    { shortcut = config.shortcut
+    , action = config.action
+    , description = config.description
+    , category = config.category
+    , enabled = True
+    }
+
+
+{-| Bind a shortcut with positional arguments.
+Shorthand for bind when you do not need to disable the binding initially.
+
+    bindSimple (Single (comboWith [ PrimaryModifier ] (key 's'))) Save "Save document" "File"
+-}
+bindSimple : Shortcut -> msg -> String -> String -> Binding msg
+bindSimple shortcut action desc cat =
+    { shortcut = shortcut
+    , action = action
+    , description = desc
+    , category = cat
+    , enabled = True
+    }
+
+
+{-| Enable or disable a binding. Disabled bindings do not match
+keypresses and are excluded from help overlays.
+
+    setEnabled False saveBinding
+-}
+setEnabled : Bool -> Binding msg -> Binding msg
+setEnabled isEnabled binding =
+    { shortcut = binding.shortcut
+    , action = binding.action
+    , description = binding.description
+    , category = binding.category
+    , enabled = isEnabled
+    }
+
+
+{-| Create a binding group for organizing help overlays.
+
+    group "File" [ saveBinding, openBinding, newBinding ]
+-}
+group : String -> List (Binding msg) -> BindingGroup msg
+group name bindings =
+    { name = name
+    , bindings = bindings
+    }
+
+
+{-| Display a shortcut as a human-readable string for the given platform.
+For chords, key combos are separated by ", ".
+
+    display MacOS (Single (comboWith [ PrimaryModifier ] (key 's')))
+    -- "Cmd+S"
+
+    display MacOS (Chord [ comboWith [ PrimaryModifier ] (key 'k'), combo (key 'c') ])
+    -- "Cmd+K, C"
+-}
+display : Platform -> Shortcut -> String
+display plat shortcut =
+    case shortcut of
+        Single kc ->
+            displayCombo plat kc
+
+        Chord combos ->
+            String.join ", " (List.map (displayCombo plat) combos)
+
+
+{-| Check if two shortcuts are equal for a given platform.
+Resolves PrimaryModifier before comparison.
+-}
+shortcutEqual : Platform -> Shortcut -> Shortcut -> Bool
+shortcutEqual plat a b =
+    case a of
+        Single ca ->
+            case b of
+                Single cb ->
+                    comboEqual plat ca cb
+
+                Chord _ ->
+                    False
+
+        Chord cas ->
+            case b of
+                Single _ ->
+                    False
+
+                Chord cbs ->
+                    List.length cas == List.length cbs
+                        && listAllPairs (comboEqual plat) cas cbs
+
+
+{-| Check that all elements at corresponding positions satisfy a predicate.
+Walks both lists in lockstep. Assumes both lists have the same length
+(checked by caller before invoking).
+-}
+listAllPairs : (a -> a -> Bool) -> List a -> List a -> Bool
+listAllPairs pred xs ys =
+    case xs of
+        [] ->
+            True
+
+        x :: xrest ->
+            case ys of
+                [] ->
+                    True
+
+                y :: yrest ->
+                    if pred x y then
+                        listAllPairs pred xrest yrest
+                    else
+                        False
+
+
+{-| Check if a shortcut matches a key combo (for single shortcuts).
+For chords, checks if the key combo matches the first step.
+Used internally by the keyboard state machine.
+
+    matches MacOS (Single (comboWith [ PrimaryModifier ] (key 's'))) { key = Character 'S', modifiers = [ Meta ] }
+    -- True
+-}
+matches : Platform -> Shortcut -> KeyCombo -> Bool
+matches plat shortcut kc =
+    case shortcut of
+        Single target ->
+            comboEqual plat target kc
+
+        Chord combos ->
+            case combos of
+                first :: _ ->
+                    comboEqual plat first kc
+
+                [] ->
+                    False
+
+
+{-| Detect conflicts among a list of bindings.
+Two bindings conflict if they have the same shortcut after resolving
+PrimaryModifier for the current platform.
+
+Chords only conflict with other chords that share the same full sequence.
+A chord's first key does not conflict with a single shortcut on that key.
+
+    detectConflicts MacOS [ saveBinding, duplicateSaveBinding ]
+    -- [ { shortcut = ..., description1 = "Save", description2 = "Duplicate Save" } ]
+-}
+detectConflicts : Platform -> List (Binding msg) -> List Conflict
+detectConflicts plat allBindings =
+    let
+        enabled =
+            List.filter .enabled allBindings
+    in
+    findConflicts plat enabled []
+
+
+{-| Find all conflicts in a list of enabled bindings. -}
+findConflicts : Platform -> List (Binding msg) -> List Conflict -> List Conflict
+findConflicts plat remaining acc =
+    case remaining of
+        [] ->
+            List.reverse acc
+
+        b :: rest ->
+            let
+                newConflicts =
+                    List.filterMap (checkConflict plat b) rest
+            in
+            findConflicts plat rest (List.reverse newConflicts ++ acc)
+
+
+{-| Check if two bindings conflict. Returns Just Conflict if they do. -}
+checkConflict : Platform -> Binding msg -> Binding msg -> Maybe Conflict
+checkConflict plat b1 b2 =
+    if shortcutEqual plat b1.shortcut b2.shortcut then
+        Just
+            { shortcut = b1.shortcut
+            , description1 = b1.description
+            , description2 = b2.description
+            }
+    else
+        Nothing
+
+
+{-| Generate help entries from a list of bindings for rendering
+a help overlay. Only includes enabled bindings.
+
+    helpEntries MacOS [ saveBinding, openBinding ]
+    -- [ { shortcutDisplay = "Cmd+S", description = "Save", category = "File" }, ... ]
+-}
+helpEntries : Platform -> List (Binding msg) -> List HelpEntry
+helpEntries plat allBindings =
+    List.filterMap (bindingToHelpEntry plat) allBindings
+
+
+{-| Convert a single binding to a help entry, if enabled. -}
+bindingToHelpEntry : Platform -> Binding msg -> Maybe HelpEntry
+bindingToHelpEntry plat binding =
+    if binding.enabled then
+        Just
+            { shortcutDisplay = display plat binding.shortcut
+            , description = binding.description
+            , category = binding.category
+            }
+    else
+        Nothing
+
+
+{-| Generate grouped help entries from binding groups.
+Each group produces a tuple of (group name, list of help entries).
+Only includes enabled bindings; groups with no enabled bindings are excluded.
+
+    groupedHelpEntries MacOS [ fileGroup, navGroup ]
+    -- [ ( "File", [ ... ] ), ( "Navigation", [ ... ] ) ]
+-}
+groupedHelpEntries : Platform -> List (BindingGroup msg) -> List ( String, List HelpEntry )
+groupedHelpEntries plat groups =
+    List.filterMap (groupToEntries plat) groups
+
+
+{-| Convert a binding group to a named list of help entries.
+Returns Nothing if the group has no enabled bindings.
+-}
+groupToEntries : Platform -> BindingGroup msg -> Maybe ( String, List HelpEntry )
+groupToEntries plat grp =
+    let
+        entries =
+            helpEntries plat grp.bindings
+    in
+    case entries of
+        [] ->
+            Nothing
+
+        _ ->
+            Just ( grp.name, entries )

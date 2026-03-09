@@ -1,0 +1,584 @@
+module Test.Key exposing (main, tests)
+
+import Basics exposing (..)
+import Maybe exposing (Maybe(..))
+import Result exposing (Result(..))
+import Keyboard.Key exposing
+    ( Key(..), Modifier(..), KeyCombo, Platform(..)
+    , key, combo, comboWith, resolvePrimary
+    , displayKey, displayModifier, displayCombo
+    , parseCombo, keyFromString, platformFromString
+    , keyEqual, modifierEqual, comboEqual
+    , sortModifiers, normalizeModifiers
+    )
+import Test exposing (..)
+import Expect
+
+
+main : Test
+main =
+    tests
+
+
+tests : Test
+tests =
+    describe "Keyboard.Key"
+        [ keyCreationTests
+        , comboCreationTests
+        , resolvePrimaryTests
+        , displayKeyTests
+        , displayModifierTests
+        , displayComboTests
+        , parseComboTests
+        , keyFromStringTests
+        , platformFromStringTests
+        , keyEqualTests
+        , comboEqualTests
+        , sortModifiersTests
+        , normalizeModifiersTests
+        ]
+
+
+keyCreationTests : Test
+keyCreationTests =
+    describe "key"
+        [ test "lowercase char becomes uppercase" <|
+            \() ->
+                key 'a'
+                    |> Expect.equal (Character 'A')
+        , test "uppercase char stays uppercase" <|
+            \() ->
+                key 'Z'
+                    |> Expect.equal (Character 'Z')
+        , test "digit char is preserved" <|
+            \() ->
+                key '1'
+                    |> Expect.equal (Character '1')
+        , test "special char is preserved" <|
+            \() ->
+                key '/'
+                    |> Expect.equal (Character '/')
+        ]
+
+
+comboCreationTests : Test
+comboCreationTests =
+    describe "combo and comboWith"
+        [ test "combo creates key with no modifiers" <|
+            \() ->
+                let
+                    kc = combo Enter
+                in
+                Expect.equal kc.modifiers []
+        , test "combo preserves the key" <|
+            \() ->
+                let
+                    kc = combo Escape
+                in
+                Expect.equal (keyEqual kc.key Escape) True
+        , test "comboWith adds modifiers" <|
+            \() ->
+                let
+                    kc = comboWith [ Control, Shift ] (key 's')
+                in
+                Expect.equal (List.length kc.modifiers) 2
+        , test "comboWith preserves the key" <|
+            \() ->
+                let
+                    kc = comboWith [ Meta ] (key 'k')
+                in
+                Expect.equal (keyEqual kc.key (Character 'K')) True
+        ]
+
+
+resolvePrimaryTests : Test
+resolvePrimaryTests =
+    describe "resolvePrimary"
+        [ test "PrimaryModifier on MacOS becomes Meta" <|
+            \() ->
+                resolvePrimary MacOS PrimaryModifier
+                    |> Expect.equal Meta
+        , test "PrimaryModifier on Windows becomes Control" <|
+            \() ->
+                resolvePrimary Windows PrimaryModifier
+                    |> Expect.equal Control
+        , test "PrimaryModifier on Linux becomes Control" <|
+            \() ->
+                resolvePrimary Linux PrimaryModifier
+                    |> Expect.equal Control
+        , test "PrimaryModifier on Other becomes Control" <|
+            \() ->
+                resolvePrimary Other PrimaryModifier
+                    |> Expect.equal Control
+        , test "Control stays Control on MacOS" <|
+            \() ->
+                resolvePrimary MacOS Control
+                    |> Expect.equal Control
+        , test "Meta stays Meta on Windows" <|
+            \() ->
+                resolvePrimary Windows Meta
+                    |> Expect.equal Meta
+        , test "Shift stays Shift on any platform" <|
+            \() ->
+                resolvePrimary Linux Shift
+                    |> Expect.equal Shift
+        , test "Alt stays Alt on any platform" <|
+            \() ->
+                resolvePrimary MacOS Alt
+                    |> Expect.equal Alt
+        ]
+
+
+displayKeyTests : Test
+displayKeyTests =
+    describe "displayKey"
+        [ test "Character displays as single char" <|
+            \() ->
+                displayKey (Character 'S')
+                    |> Expect.equal "S"
+        , test "Enter displays as Enter" <|
+            \() ->
+                displayKey Enter
+                    |> Expect.equal "Enter"
+        , test "Escape displays as Esc" <|
+            \() ->
+                displayKey Escape
+                    |> Expect.equal "Esc"
+        , test "Tab displays as Tab" <|
+            \() ->
+                displayKey Tab
+                    |> Expect.equal "Tab"
+        , test "Space displays as Space" <|
+            \() ->
+                displayKey Space
+                    |> Expect.equal "Space"
+        , test "ArrowUp displays as Up" <|
+            \() ->
+                displayKey ArrowUp
+                    |> Expect.equal "Up"
+        , test "ArrowDown displays as Down" <|
+            \() ->
+                displayKey ArrowDown
+                    |> Expect.equal "Down"
+        , test "ArrowLeft displays as Left" <|
+            \() ->
+                displayKey ArrowLeft
+                    |> Expect.equal "Left"
+        , test "ArrowRight displays as Right" <|
+            \() ->
+                displayKey ArrowRight
+                    |> Expect.equal "Right"
+        , test "F1 displays as F1" <|
+            \() ->
+                displayKey F1
+                    |> Expect.equal "F1"
+        , test "F12 displays as F12" <|
+            \() ->
+                displayKey F12
+                    |> Expect.equal "F12"
+        , test "Backspace displays as Backspace" <|
+            \() ->
+                displayKey Backspace
+                    |> Expect.equal "Backspace"
+        , test "Delete displays as Delete" <|
+            \() ->
+                displayKey Delete
+                    |> Expect.equal "Delete"
+        , test "Home displays as Home" <|
+            \() ->
+                displayKey Home
+                    |> Expect.equal "Home"
+        , test "End displays as End" <|
+            \() ->
+                displayKey End
+                    |> Expect.equal "End"
+        , test "PageUp displays as PageUp" <|
+            \() ->
+                displayKey PageUp
+                    |> Expect.equal "PageUp"
+        , test "PageDown displays as PageDown" <|
+            \() ->
+                displayKey PageDown
+                    |> Expect.equal "PageDown"
+        ]
+
+
+displayModifierTests : Test
+displayModifierTests =
+    describe "displayModifier"
+        [ test "Control on any platform is Ctrl" <|
+            \() ->
+                displayModifier Windows Control
+                    |> Expect.equal "Ctrl"
+        , test "Shift on any platform is Shift" <|
+            \() ->
+                displayModifier MacOS Shift
+                    |> Expect.equal "Shift"
+        , test "Alt on MacOS is Option" <|
+            \() ->
+                displayModifier MacOS Alt
+                    |> Expect.equal "Option"
+        , test "Alt on Windows is Alt" <|
+            \() ->
+                displayModifier Windows Alt
+                    |> Expect.equal "Alt"
+        , test "Alt on Linux is Alt" <|
+            \() ->
+                displayModifier Linux Alt
+                    |> Expect.equal "Alt"
+        , test "Meta on MacOS is Cmd" <|
+            \() ->
+                displayModifier MacOS Meta
+                    |> Expect.equal "Cmd"
+        , test "Meta on Windows is Meta" <|
+            \() ->
+                displayModifier Windows Meta
+                    |> Expect.equal "Meta"
+        , test "PrimaryModifier on MacOS is Cmd" <|
+            \() ->
+                displayModifier MacOS PrimaryModifier
+                    |> Expect.equal "Cmd"
+        , test "PrimaryModifier on Windows is Ctrl" <|
+            \() ->
+                displayModifier Windows PrimaryModifier
+                    |> Expect.equal "Ctrl"
+        , test "PrimaryModifier on Linux is Ctrl" <|
+            \() ->
+                displayModifier Linux PrimaryModifier
+                    |> Expect.equal "Ctrl"
+        ]
+
+
+displayComboTests : Test
+displayComboTests =
+    describe "displayCombo"
+        [ test "key only" <|
+            \() ->
+                displayCombo MacOS (combo (key 's'))
+                    |> Expect.equal "S"
+        , test "single modifier plus key" <|
+            \() ->
+                displayCombo MacOS (comboWith [ PrimaryModifier ] (key 's'))
+                    |> Expect.equal "Cmd+S"
+        , test "multiple modifiers sorted" <|
+            \() ->
+                displayCombo Windows (comboWith [ Shift, Control ] (key 'k'))
+                    |> Expect.equal "Ctrl+Shift+K"
+        , test "primary modifier on Windows" <|
+            \() ->
+                displayCombo Windows (comboWith [ PrimaryModifier ] (key 's'))
+                    |> Expect.equal "Ctrl+S"
+        , test "named key with modifier" <|
+            \() ->
+                displayCombo MacOS (comboWith [ PrimaryModifier ] Enter)
+                    |> Expect.equal "Cmd+Enter"
+        ]
+
+
+parseComboTests : Test
+parseComboTests =
+    describe "parseCombo"
+        [ test "simple key" <|
+            \() ->
+                parseCombo "s"
+                    |> Expect.equal (Ok { key = Character 'S', modifiers = [] })
+        , test "ctrl plus key" <|
+            \() ->
+                case parseCombo "ctrl+k" of
+                    Ok kc ->
+                        Expect.equal (List.length kc.modifiers) 1
+
+                    Err e ->
+                        Expect.fail e
+        , test "multiple modifiers" <|
+            \() ->
+                case parseCombo "ctrl+shift+k" of
+                    Ok kc ->
+                        Expect.equal (List.length kc.modifiers) 2
+
+                    Err e ->
+                        Expect.fail e
+        , test "named key" <|
+            \() ->
+                case parseCombo "Enter" of
+                    Ok kc ->
+                        Expect.equal (keyEqual kc.key Enter) True
+
+                    Err _ ->
+                        Expect.fail "Expected Ok"
+        , test "unknown modifier fails" <|
+            \() ->
+                case parseCombo "banana+k" of
+                    Err _ ->
+                        Expect.pass
+
+                    Ok _ ->
+                        Expect.fail "Expected error for unknown modifier"
+        , test "empty string fails" <|
+            \() ->
+                case parseCombo "" of
+                    Err _ ->
+                        Expect.pass
+
+                    Ok _ ->
+                        Expect.fail "Expected error for empty string"
+        , test "cmd modifier" <|
+            \() ->
+                case parseCombo "cmd+s" of
+                    Ok kc ->
+                        Expect.equal (List.length kc.modifiers) 1
+
+                    Err e ->
+                        Expect.fail e
+        , test "primary modifier" <|
+            \() ->
+                case parseCombo "primary+s" of
+                    Ok kc ->
+                        Expect.equal (List.length kc.modifiers) 1
+
+                    Err e ->
+                        Expect.fail e
+        , test "option modifier" <|
+            \() ->
+                case parseCombo "option+s" of
+                    Ok kc ->
+                        Expect.equal (List.length kc.modifiers) 1
+
+                    Err e ->
+                        Expect.fail e
+        ]
+
+
+keyFromStringTests : Test
+keyFromStringTests =
+    describe "keyFromString"
+        [ test "single lowercase char" <|
+            \() ->
+                keyFromString "a"
+                    |> Expect.equal (Just (Character 'A'))
+        , test "Enter" <|
+            \() ->
+                keyFromString "Enter"
+                    |> Expect.equal (Just Enter)
+        , test "Escape" <|
+            \() ->
+                keyFromString "Escape"
+                    |> Expect.equal (Just Escape)
+        , test "space character" <|
+            \() ->
+                keyFromString " "
+                    |> Expect.equal (Just Space)
+        , test "ArrowUp" <|
+            \() ->
+                keyFromString "ArrowUp"
+                    |> Expect.equal (Just ArrowUp)
+        , test "F1" <|
+            \() ->
+                keyFromString "F1"
+                    |> Expect.equal (Just F1)
+        , test "F12" <|
+            \() ->
+                keyFromString "F12"
+                    |> Expect.equal (Just F12)
+        , test "multi-char unknown returns Nothing" <|
+            \() ->
+                keyFromString "foo"
+                    |> Expect.equal Nothing
+        , test "empty string returns Nothing" <|
+            \() ->
+                keyFromString ""
+                    |> Expect.equal Nothing
+        , test "Tab" <|
+            \() ->
+                keyFromString "Tab"
+                    |> Expect.equal (Just Tab)
+        , test "Backspace" <|
+            \() ->
+                keyFromString "Backspace"
+                    |> Expect.equal (Just Backspace)
+        , test "Delete" <|
+            \() ->
+                keyFromString "Delete"
+                    |> Expect.equal (Just Delete)
+        , test "Home" <|
+            \() ->
+                keyFromString "Home"
+                    |> Expect.equal (Just Home)
+        , test "End" <|
+            \() ->
+                keyFromString "End"
+                    |> Expect.equal (Just End)
+        , test "PageUp" <|
+            \() ->
+                keyFromString "PageUp"
+                    |> Expect.equal (Just PageUp)
+        , test "PageDown" <|
+            \() ->
+                keyFromString "PageDown"
+                    |> Expect.equal (Just PageDown)
+        , test "ArrowDown" <|
+            \() ->
+                keyFromString "ArrowDown"
+                    |> Expect.equal (Just ArrowDown)
+        , test "ArrowLeft" <|
+            \() ->
+                keyFromString "ArrowLeft"
+                    |> Expect.equal (Just ArrowLeft)
+        , test "ArrowRight" <|
+            \() ->
+                keyFromString "ArrowRight"
+                    |> Expect.equal (Just ArrowRight)
+        ]
+
+
+platformFromStringTests : Test
+platformFromStringTests =
+    describe "platformFromString"
+        [ test "macos" <|
+            \() ->
+                platformFromString "macos"
+                    |> Expect.equal MacOS
+        , test "windows" <|
+            \() ->
+                platformFromString "windows"
+                    |> Expect.equal Windows
+        , test "linux" <|
+            \() ->
+                platformFromString "linux"
+                    |> Expect.equal Linux
+        , test "other" <|
+            \() ->
+                platformFromString "other"
+                    |> Expect.equal Other
+        , test "unknown string" <|
+            \() ->
+                platformFromString "freebsd"
+                    |> Expect.equal Other
+        ]
+
+
+keyEqualTests : Test
+keyEqualTests =
+    describe "keyEqual"
+        [ test "same character keys are equal" <|
+            \() ->
+                keyEqual (Character 'A') (Character 'A')
+                    |> Expect.equal True
+        , test "different character keys are not equal" <|
+            \() ->
+                keyEqual (Character 'A') (Character 'B')
+                    |> Expect.equal False
+        , test "same named keys are equal" <|
+            \() ->
+                keyEqual Enter Enter
+                    |> Expect.equal True
+        , test "different named keys are not equal" <|
+            \() ->
+                keyEqual Enter Escape
+                    |> Expect.equal False
+        , test "character and named key are not equal" <|
+            \() ->
+                keyEqual (Character 'A') Enter
+                    |> Expect.equal False
+        ]
+
+
+comboEqualTests : Test
+comboEqualTests =
+    describe "comboEqual"
+        [ test "identical combos are equal" <|
+            \() ->
+                let
+                    a = comboWith [ Control ] (key 's')
+                    b = comboWith [ Control ] (key 's')
+                in
+                comboEqual Windows a b
+                    |> Expect.equal True
+        , test "different keys are not equal" <|
+            \() ->
+                let
+                    a = comboWith [ Control ] (key 's')
+                    b = comboWith [ Control ] (key 'k')
+                in
+                comboEqual Windows a b
+                    |> Expect.equal False
+        , test "PrimaryModifier resolves for comparison" <|
+            \() ->
+                let
+                    a = comboWith [ PrimaryModifier ] (key 's')
+                    b = comboWith [ Meta ] (key 's')
+                in
+                comboEqual MacOS a b
+                    |> Expect.equal True
+        , test "PrimaryModifier resolves to Control on Windows" <|
+            \() ->
+                let
+                    a = comboWith [ PrimaryModifier ] (key 's')
+                    b = comboWith [ Control ] (key 's')
+                in
+                comboEqual Windows a b
+                    |> Expect.equal True
+        , test "modifier order does not matter" <|
+            \() ->
+                let
+                    a = comboWith [ Control, Shift ] (key 's')
+                    b = comboWith [ Shift, Control ] (key 's')
+                in
+                comboEqual Windows a b
+                    |> Expect.equal True
+        , test "different modifier count is not equal" <|
+            \() ->
+                let
+                    a = comboWith [ Control ] (key 's')
+                    b = comboWith [ Control, Shift ] (key 's')
+                in
+                comboEqual Windows a b
+                    |> Expect.equal False
+        ]
+
+
+sortModifiersTests : Test
+sortModifiersTests =
+    describe "sortModifiers"
+        [ test "sorts Control before Shift" <|
+            \() ->
+                let
+                    sorted = sortModifiers [ Shift, Control ]
+                    first = List.head sorted
+                in
+                Expect.equal first (Just Control)
+        , test "sorts Meta before Alt" <|
+            \() ->
+                let
+                    sorted = sortModifiers [ Alt, Meta ]
+                    first = List.head sorted
+                in
+                Expect.equal first (Just Meta)
+        , test "empty list stays empty" <|
+            \() ->
+                sortModifiers []
+                    |> Expect.equal []
+        ]
+
+
+normalizeModifiersTests : Test
+normalizeModifiersTests =
+    describe "normalizeModifiers"
+        [ test "resolves PrimaryModifier on MacOS" <|
+            \() ->
+                let
+                    normalized = normalizeModifiers MacOS [ PrimaryModifier ]
+                    hasMeta = List.any (\m -> modifierEqual m Meta) normalized
+                in
+                Expect.equal hasMeta True
+        , test "removes duplicate modifiers" <|
+            \() ->
+                normalizeModifiers Windows [ Control, Control ]
+                    |> List.length
+                    |> Expect.equal 1
+        , test "resolves and deduplicates PrimaryModifier with Control on Windows" <|
+            \() ->
+                normalizeModifiers Windows [ PrimaryModifier, Control ]
+                    |> List.length
+                    |> Expect.equal 1
+        ]

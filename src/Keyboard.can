@@ -1,0 +1,563 @@
+module Keyboard exposing
+  ( Model
+  , Msg(..)
+  , Scope(..)
+  , ChordState(..)
+  , init
+  , initWith
+  , withBindings
+  , withScopedBindings
+  , setScope
+  , subscriptions
+  , update
+  , platform
+  , chordTimeout
+  , setChordTimeout
+  , isInChord
+  , cancelChord
+  , getBindings
+  , trapKeyboard
+  , keyDecoder
+  )
+
+{-| Declarative keyboard shortcut management with modifier keys,
+key sequences (chords), conflict detection, and platform awareness.
+
+This module provides TEA integration for keyboard shortcuts. Add
+`Keyboard.subscriptions` to your app's subscriptions and handle
+`Keyboard.Msg` in your update function. Matching shortcuts dispatch
+your application's messages directly.
+
+# Model
+@docs Model, init, initWith
+
+# Configuration
+@docs withBindings, withScopedBindings, setScope, setChordTimeout
+
+# TEA Integration
+@docs Msg, subscriptions, update
+
+# Queries
+@docs platform, chordTimeout, isInChord, cancelChord, getBindings
+
+# Scope
+@docs Scope
+
+# HTML Helpers
+@docs trapKeyboard, keyDecoder
+-}
+
+foreign import javascript "external/keyboard.js" as KeyboardFFI
+import Browser.Events
+import Html
+import Html.Events
+import Json.Decode as Decode
+import Keyboard.Key exposing
+    ( Key(..), Modifier(..), KeyCombo, Platform(..)
+    , keyFromString, platformFromString, comboEqual
+    )
+import Keyboard.Shortcut exposing
+    ( Shortcut(..), Binding
+    , matches
+    )
+
+
+
+{-| The keyboard model, stored in the application model.
+Tracks the platform, active scope, chord state, bindings,
+and chord timeout duration.
+-}
+type Model msg
+    = Model
+        { platform : Platform
+        , activeScope : Scope
+        , chordState : ChordState
+        , scopedBindings : List (ScopedBinding msg)
+        , chordTimeoutMs : Int
+        }
+
+
+{-| Tracks progress through a key sequence (chord).
+Idle means no chord is in progress. InChord tracks
+the remaining key combos to match for each active chord.
+-}
+type ChordState
+    = Idle
+    | InChord (List (List KeyCombo))
+
+
+{-| A binding tagged with its scope for scoped matching. -}
+type ScopedBinding msg
+    = ScopedBinding Scope (Binding msg)
+
+
+{-| Scope for shortcut matching. Global shortcuts always match.
+Scoped shortcuts only match when the named scope is active.
+-}
+type Scope
+    = Global
+    | Scoped String
+
+
+{-| Messages produced by the keyboard system.
+
+- KeyDown: a key combination was pressed
+- ChordTimeout: the chord sequence timed out
+- PlatformDetected: the platform was detected via FFI
+-}
+type Msg msg
+    = KeyDown KeyCombo
+    | ChordTimeout
+    | PlatformDetected Platform
+
+
+{-| Initialize the keyboard model with platform detection.
+Detects the platform synchronously via FFI and returns a
+model with no bindings and idle chord state.
+
+    init == ( model, Cmd.none )
+-}
+init : ( Model msg, Cmd (Msg msg) )
+init =
+    let
+        detectedPlatform =
+            platformFromString (KeyboardFFI.detectPlatform ())
+
+        model =
+            Model
+                { platform = detectedPlatform
+                , activeScope = Global
+                , chordState = Idle
+                , scopedBindings = []
+                , chordTimeoutMs = 1500
+                }
+    in
+    ( model, Cmd.none )
+
+
+{-| Initialize with a known platform. Useful for testing or
+server-side rendering where platform detection is not available.
+
+    initWith MacOS
+-}
+initWith : Platform -> Model msg
+initWith plat =
+    Model
+        { platform = plat
+        , activeScope = Global
+        , chordState = Idle
+        , scopedBindings = []
+        , chordTimeoutMs = 1500
+        }
+
+
+{-| Register global bindings with the keyboard system.
+Replaces any existing global bindings.
+
+    model |> withBindings [ saveBinding, openBinding ]
+-}
+withBindings : List (Binding msg) -> Model msg -> Model msg
+withBindings newBindings (Model m) =
+    let
+        nonGlobal =
+            List.filter scopedBindingIsNotGlobal m.scopedBindings
+
+        globalBindings =
+            List.map (ScopedBinding Global) newBindings
+    in
+    Model { m | scopedBindings = globalBindings ++ nonGlobal }
+
+
+{-| Check if a scoped binding is not global. -}
+scopedBindingIsNotGlobal : ScopedBinding msg -> Bool
+scopedBindingIsNotGlobal (ScopedBinding scope _) =
+    case scope of
+        Global ->
+            False
+
+        Scoped _ ->
+            True
+
+
+{-| Register scoped bindings with the keyboard system.
+Scoped bindings only match when the named scope is active.
+Replaces any existing bindings for the given scope.
+
+    model |> withScopedBindings (Scoped "editor") [ boldBinding ]
+-}
+withScopedBindings : Scope -> List (Binding msg) -> Model msg -> Model msg
+withScopedBindings scope newBindings (Model m) =
+    let
+        otherBindings =
+            List.filter (\(ScopedBinding s _) -> not (scopeEqual scope s)) m.scopedBindings
+
+        scopedNewBindings =
+            List.map (ScopedBinding scope) newBindings
+    in
+    Model { m | scopedBindings = scopedNewBindings ++ otherBindings }
+
+
+{-| Set the active scope. Only bindings in this scope (and Global bindings)
+will match keypresses.
+
+    model |> setScope (Scoped "editor")
+-}
+setScope : Scope -> Model msg -> Model msg
+setScope scope (Model m) =
+    Model { m | activeScope = scope }
+
+
+{-| Subscribe to keyboard events. Add this to your application's
+subscriptions function.
+
+    subscriptions model =
+        Keyboard.subscriptions model.keyboard
+            |> Sub.map KeyboardMsg
+-}
+subscriptions : Model msg -> Sub (Msg msg)
+subscriptions (Model m) =
+    Browser.Events.onKeyDown (keyDecoder m.platform)
+
+
+{-| Decode a KeyboardEvent into a KeyDown message.
+Extracts the key name and modifier states from the event.
+-}
+keyDecoder : Platform -> Decode.Decoder (Msg msg)
+keyDecoder plat =
+    Decode.map5 buildKeyDown
+        (Decode.field "key" Decode.string)
+        (Decode.field "ctrlKey" Decode.bool)
+        (Decode.field "shiftKey" Decode.bool)
+        (Decode.field "altKey" Decode.bool)
+        (Decode.field "metaKey" Decode.bool)
+
+
+{-| Build a KeyDown message from decoded event fields. -}
+buildKeyDown : String -> Bool -> Bool -> Bool -> Bool -> Msg msg
+buildKeyDown keyStr ctrl shift alt meta =
+    let
+        mods =
+            buildModifiers ctrl shift alt meta
+
+        maybeKey =
+            keyFromString keyStr
+    in
+    case maybeKey of
+        Just k ->
+            KeyDown { key = k, modifiers = mods }
+
+        Nothing ->
+            KeyDown { key = Space, modifiers = [] }
+
+
+{-| Build a list of active modifiers from boolean flags. -}
+buildModifiers : Bool -> Bool -> Bool -> Bool -> List Modifier
+buildModifiers ctrl shift alt meta =
+    let
+        addIf condition modifier acc =
+            if condition then
+                modifier :: acc
+            else
+                acc
+    in
+    []
+        |> addIf meta Meta
+        |> addIf alt Alt
+        |> addIf shift Shift
+        |> addIf ctrl Control
+
+
+{-| Handle keyboard messages. Call this from your application's
+update function. Returns the updated keyboard model and
+optionally a matched message to dispatch.
+
+    update keyMsg model.keyboard
+    -- ( updatedKeyboard, Just Save )
+-}
+update : Msg msg -> Model msg -> ( Model msg, Maybe msg )
+update msg (Model m) =
+    case msg of
+        KeyDown kc ->
+            handleKeyDown kc (Model m)
+
+        ChordTimeout ->
+            ( Model { m | chordState = Idle }, Nothing )
+
+        PlatformDetected plat ->
+            ( Model { m | platform = plat }, Nothing )
+
+
+{-| Handle a keydown event by attempting to match against bindings. -}
+handleKeyDown : KeyCombo -> Model msg -> ( Model msg, Maybe msg )
+handleKeyDown kc (Model m) =
+    let
+        activeBindings =
+            getActiveBindings m.activeScope m.scopedBindings
+
+        enabledBindings =
+            List.filter .enabled activeBindings
+    in
+    case m.chordState of
+        Idle ->
+            handleIdleKeyDown kc enabledBindings (Model m)
+
+        InChord remainingSequences ->
+            handleChordKeyDown kc remainingSequences enabledBindings (Model m)
+
+
+{-| Handle a keydown when no chord is in progress.
+Checks for single-key matches first, then chord starts.
+-}
+handleIdleKeyDown : KeyCombo -> List (Binding msg) -> Model msg -> ( Model msg, Maybe msg )
+handleIdleKeyDown kc enabledBindings (Model m) =
+    case findSingleMatch m.platform kc enabledBindings of
+        Just binding ->
+            ( Model m, Just binding.action )
+
+        Nothing ->
+            let
+                chordStarts =
+                    findChordStarts m.platform kc enabledBindings
+            in
+            case chordStarts of
+                [] ->
+                    ( Model m, Nothing )
+
+                sequences ->
+                    ( Model { m | chordState = InChord sequences }, Nothing )
+
+
+{-| Handle a keydown during an active chord sequence.
+Advances matching sequences and checks for completions.
+-}
+handleChordKeyDown : KeyCombo -> List (List KeyCombo) -> List (Binding msg) -> Model msg -> ( Model msg, Maybe msg )
+handleChordKeyDown kc remainingSequences enabledBindings (Model m) =
+    let
+        advancedResults =
+            advanceChords m.platform kc remainingSequences
+
+        completed =
+            Tuple.first advancedResults
+
+        ongoing =
+            Tuple.second advancedResults
+    in
+    case completed of
+        _ :: _ ->
+            case findChordBindingMatch m.platform kc enabledBindings of
+                Just binding ->
+                    ( Model { m | chordState = Idle }, Just binding.action )
+
+                Nothing ->
+                    handleOngoingChords ongoing (Model m)
+
+        [] ->
+            handleOngoingChords ongoing (Model m)
+
+
+{-| Handle ongoing chord sequences that haven't completed yet. -}
+handleOngoingChords : List (List KeyCombo) -> Model msg -> ( Model msg, Maybe msg )
+handleOngoingChords ongoing (Model m) =
+    case ongoing of
+        [] ->
+            ( Model { m | chordState = Idle }, Nothing )
+
+        _ ->
+            ( Model { m | chordState = InChord ongoing }, Nothing )
+
+
+{-| Find a single-key binding that matches the given key combo. -}
+findSingleMatch : Platform -> KeyCombo -> List (Binding msg) -> Maybe (Binding msg)
+findSingleMatch plat kc allBindings =
+    case allBindings of
+        [] ->
+            Nothing
+
+        binding :: rest ->
+            case binding.shortcut of
+                Single target ->
+                    if comboEqual plat target kc then
+                        Just binding
+                    else
+                        findSingleMatch plat kc rest
+
+                Chord _ ->
+                    findSingleMatch plat kc rest
+
+
+{-| Find chord sequences that start with the given key combo.
+Returns the remaining key combos for each matching chord.
+-}
+findChordStarts : Platform -> KeyCombo -> List (Binding msg) -> List (List KeyCombo)
+findChordStarts plat kc allBindings =
+    List.filterMap (chordStartMatch plat kc) allBindings
+
+
+{-| Check if a binding's chord starts with the given key combo. -}
+chordStartMatch : Platform -> KeyCombo -> Binding msg -> Maybe (List KeyCombo)
+chordStartMatch plat kc binding =
+    case binding.shortcut of
+        Chord combos ->
+            case combos of
+                first :: rest ->
+                    if comboEqual plat first kc then
+                        Just rest
+                    else
+                        Nothing
+
+                [] ->
+                    Nothing
+
+        Single _ ->
+            Nothing
+
+
+{-| Advance chord sequences by matching the next key combo.
+Returns (completed, still-ongoing) sequences.
+-}
+advanceChords : Platform -> KeyCombo -> List (List KeyCombo) -> ( List (List KeyCombo), List (List KeyCombo) )
+advanceChords plat kc sequences =
+    List.foldl (advanceOneChord plat kc) ( [], [] ) sequences
+
+
+{-| Advance a single chord sequence. -}
+advanceOneChord : Platform -> KeyCombo -> List KeyCombo -> ( List (List KeyCombo), List (List KeyCombo) ) -> ( List (List KeyCombo), List (List KeyCombo) )
+advanceOneChord plat kc remaining ( completed, ongoing ) =
+    case remaining of
+        next :: rest ->
+            if comboEqual plat next kc then
+                case rest of
+                    [] ->
+                        ( remaining :: completed, ongoing )
+
+                    _ ->
+                        ( completed, rest :: ongoing )
+            else
+                ( completed, ongoing )
+
+        [] ->
+            ( completed, ongoing )
+
+
+{-| Find a chord binding that matches the completed key combo. -}
+findChordBindingMatch : Platform -> KeyCombo -> List (Binding msg) -> Maybe (Binding msg)
+findChordBindingMatch plat kc allBindings =
+    case allBindings of
+        [] ->
+            Nothing
+
+        binding :: rest ->
+            case binding.shortcut of
+                Chord combos ->
+                    case List.reverse combos of
+                        lastCombo :: _ ->
+                            if comboEqual plat lastCombo kc then
+                                Just binding
+                            else
+                                findChordBindingMatch plat kc rest
+
+                        [] ->
+                            findChordBindingMatch plat kc rest
+
+                Single _ ->
+                    findChordBindingMatch plat kc rest
+
+
+{-| Get bindings that are active for the current scope. -}
+getActiveBindings : Scope -> List (ScopedBinding msg) -> List (Binding msg)
+getActiveBindings activeScope scopedBindings =
+    List.filterMap (activeScopedBinding activeScope) scopedBindings
+
+
+{-| Extract a binding if its scope matches. -}
+activeScopedBinding : Scope -> ScopedBinding msg -> Maybe (Binding msg)
+activeScopedBinding activeScope (ScopedBinding scope binding) =
+    case scope of
+        Global ->
+            Just binding
+
+        Scoped name ->
+            case activeScope of
+                Global ->
+                    Nothing
+
+                Scoped activeName ->
+                    if name == activeName then
+                        Just binding
+                    else
+                        Nothing
+
+
+{-| Check if two scopes are equal. -}
+scopeEqual : Scope -> Scope -> Bool
+scopeEqual a b =
+    case a of
+        Global ->
+            case b of
+                Global ->
+                    True
+
+                Scoped _ ->
+                    False
+
+        Scoped n1 ->
+            case b of
+                Global ->
+                    False
+
+                Scoped n2 ->
+                    n1 == n2
+
+
+{-| Get the detected platform. -}
+platform : Model msg -> Platform
+platform (Model m) =
+    m.platform
+
+
+{-| Get the current chord timeout in milliseconds. Default is 1500ms. -}
+chordTimeout : Model msg -> Int
+chordTimeout (Model m) =
+    m.chordTimeoutMs
+
+
+{-| Set the chord timeout in milliseconds. -}
+setChordTimeout : Int -> Model msg -> Model msg
+setChordTimeout ms (Model m) =
+    Model { m | chordTimeoutMs = ms }
+
+
+{-| Check if the keyboard system is currently in a chord sequence. -}
+isInChord : Model msg -> Bool
+isInChord (Model m) =
+    case m.chordState of
+        Idle ->
+            False
+
+        InChord _ ->
+            True
+
+
+{-| Cancel any in-progress chord sequence. -}
+cancelChord : Model msg -> Model msg
+cancelChord (Model m) =
+    Model { m | chordState = Idle }
+
+
+{-| Get all currently registered bindings as a flat list. -}
+getBindings : Model msg -> List (Binding msg)
+getBindings (Model m) =
+    List.map (\(ScopedBinding _ binding) -> binding) m.scopedBindings
+
+
+{-| An Html.Attribute that stops keyboard events from propagating
+to global shortcut handlers. Useful on text inputs where typing
+should not trigger shortcuts. Requires a no-op message from your
+application's Msg type.
+
+    Html.input [ Keyboard.trapKeyboard NoOp, ... ] []
+-}
+trapKeyboard : msg -> Html.Attribute msg
+trapKeyboard noOp =
+    Html.Events.stopPropagationOn "keydown"
+        (Decode.succeed ( noOp, True ))

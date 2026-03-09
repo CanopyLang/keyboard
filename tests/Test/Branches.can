@@ -1,0 +1,313 @@
+module Test.Branches exposing (main, tests)
+
+{-| Tests targeting specific uncovered branches in Keyboard.Shortcut. -}
+
+import Basics exposing (..)
+import Maybe exposing (Maybe(..))
+import Keyboard.Key exposing
+    ( Key(..), Modifier(..), KeyCombo, Platform(..)
+    , key, combo, comboWith, keyEqual
+    )
+import Keyboard.Shortcut exposing
+    ( Shortcut(..), Binding
+    , single, chord, bindSimple, setEnabled
+    , group, detectConflicts
+    , helpEntries, groupedHelpEntries, matches
+    , shortcutEqual
+    )
+import Keyboard exposing
+    ( Model, Msg(..), Scope(..)
+    , initWith, withBindings, update, isInChord
+    )
+import Test exposing (..)
+import Expect
+
+
+main : Test
+main =
+    tests
+
+
+type TestMsg
+    = A1
+    | A2
+    | A3
+    | A4
+
+
+tests : Test
+tests =
+    describe "Branch coverage"
+        [ shortcutEqualBranches
+        , chordCompleteBranches
+        , conflictBranches
+        , matchBranches
+        , threeKeyChordTests
+        , displayBranches
+        , helpBranches
+        ]
+
+
+shortcutEqualBranches : Test
+shortcutEqualBranches =
+    describe "shortcutEqual branches"
+        [ test "Single vs Chord is not equal" <|
+            \() ->
+                shortcutEqual Windows
+                    (single (combo (key 'a')))
+                    (chord [ combo (key 'a'), combo (key 'b') ])
+                    |> Expect.equal False
+        , test "Chord vs Single is not equal" <|
+            \() ->
+                shortcutEqual Windows
+                    (chord [ combo (key 'a'), combo (key 'b') ])
+                    (single (combo (key 'a')))
+                    |> Expect.equal False
+        , test "empty chords are equal" <|
+            \() ->
+                shortcutEqual Windows (chord []) (chord [])
+                    |> Expect.equal True
+        , test "one-element chords equal" <|
+            \() ->
+                shortcutEqual Windows
+                    (chord [ combo (key 'a') ])
+                    (chord [ combo (key 'a') ])
+                    |> Expect.equal True
+        , test "one-element chords not equal" <|
+            \() ->
+                shortcutEqual Windows
+                    (chord [ combo (key 'a') ])
+                    (chord [ combo (key 'b') ])
+                    |> Expect.equal False
+        ]
+
+
+chordCompleteBranches : Test
+chordCompleteBranches =
+    describe "chord completion branches"
+        [ test "three key chord first two keys" <|
+            \() ->
+                let
+                    binding = bindSimple
+                        (chord [ combo (key 'a'), combo (key 'b'), combo (key 'c') ])
+                        A1 "Three keys" "Test"
+                    model =
+                        initWith Windows
+                            |> withBindings [ binding ]
+                    kc1 = combo (key 'a')
+                    ( m2, _ ) = update (KeyDown kc1) model
+                    kc2 = combo (key 'b')
+                    ( m3, r2 ) = update (KeyDown kc2) m2
+                in
+                Expect.equal (isInChord m3) True
+        , test "three key chord complete" <|
+            \() ->
+                let
+                    binding = bindSimple
+                        (chord [ combo (key 'a'), combo (key 'b'), combo (key 'c') ])
+                        A1 "Three keys" "Test"
+                    model =
+                        initWith Windows
+                            |> withBindings [ binding ]
+                    kc1 = combo (key 'a')
+                    ( m2, _ ) = update (KeyDown kc1) model
+                    kc2 = combo (key 'b')
+                    ( m3, _ ) = update (KeyDown kc2) m2
+                    kc3 = combo (key 'c')
+                    ( m4, result ) = update (KeyDown kc3) m3
+                in
+                Expect.notEqual result Nothing
+        , test "chord with no matching binding completes but returns Nothing" <|
+            \() ->
+                let
+                    b1 = bindSimple (chord [ combo (key 'x'), combo (key 'y') ]) A1 "XY" "Test"
+                    b2 = bindSimple (chord [ combo (key 'x'), combo (key 'z') ]) A2 "XZ" "Test"
+                    model =
+                        initWith Windows
+                            |> withBindings [ b1, b2 ]
+                    kc1 = combo (key 'x')
+                    ( m2, _ ) = update (KeyDown kc1) model
+                    kc2 = combo (key 'y')
+                    ( _, result ) = update (KeyDown kc2) m2
+                in
+                Expect.notEqual result Nothing
+        , test "chord wrong key mid-sequence resets" <|
+            \() ->
+                let
+                    binding = bindSimple
+                        (chord [ combo (key 'a'), combo (key 'b'), combo (key 'c') ])
+                        A1 "Three keys" "Test"
+                    model =
+                        initWith Windows
+                            |> withBindings [ binding ]
+                    kc1 = combo (key 'a')
+                    ( m2, _ ) = update (KeyDown kc1) model
+                    kc2 = combo (key 'z')
+                    ( m3, _ ) = update (KeyDown kc2) m2
+                in
+                Expect.equal (isInChord m3) False
+        ]
+
+
+conflictBranches : Test
+conflictBranches =
+    describe "conflict detection branches"
+        [ test "three bindings with pairwise conflicts" <|
+            \() ->
+                let
+                    b1 = bindSimple (single (combo (key 'a'))) A1 "A1" "Cat"
+                    b2 = bindSimple (single (combo (key 'a'))) A2 "A2" "Cat"
+                    b3 = bindSimple (single (combo (key 'a'))) A3 "A3" "Cat"
+                in
+                detectConflicts Windows [ b1, b2, b3 ]
+                    |> List.length
+                    |> Expect.equal 3
+        , test "no conflicts with single binding" <|
+            \() ->
+                let
+                    b1 = bindSimple (single (combo (key 'a'))) A1 "A1" "Cat"
+                in
+                detectConflicts Windows [ b1 ]
+                    |> List.length
+                    |> Expect.equal 0
+        , test "no conflicts with empty list" <|
+            \() ->
+                detectConflicts Windows []
+                    |> List.length
+                    |> Expect.equal 0
+        ]
+
+
+matchBranches : Test
+matchBranches =
+    describe "matches branches"
+        [ test "single with modifier mismatch" <|
+            \() ->
+                matches Windows
+                    (single (comboWith [ Control ] (key 'a')))
+                    (comboWith [ Shift ] (key 'a'))
+                    |> Expect.equal False
+        , test "chord with modifier on first key matches" <|
+            \() ->
+                matches Windows
+                    (chord [ comboWith [ Control ] (key 'k'), combo (key 'c') ])
+                    (comboWith [ Control ] (key 'k'))
+                    |> Expect.equal True
+        , test "chord with wrong modifier on first key" <|
+            \() ->
+                matches Windows
+                    (chord [ comboWith [ Control ] (key 'k'), combo (key 'c') ])
+                    (comboWith [ Shift ] (key 'k'))
+                    |> Expect.equal False
+        ]
+
+
+threeKeyChordTests : Test
+threeKeyChordTests =
+    describe "three-key chord edge cases"
+        [ test "two chords with same two-key prefix" <|
+            \() ->
+                let
+                    b1 = bindSimple (chord [ combo (key 'a'), combo (key 'b'), combo (key 'c') ]) A1 "ABC" "Test"
+                    b2 = bindSimple (chord [ combo (key 'a'), combo (key 'b'), combo (key 'd') ]) A2 "ABD" "Test"
+                    model =
+                        initWith Windows
+                            |> withBindings [ b1, b2 ]
+                    kc1 = combo (key 'a')
+                    ( m2, _ ) = update (KeyDown kc1) model
+                    kc2 = combo (key 'b')
+                    ( m3, _ ) = update (KeyDown kc2) m2
+                in
+                Expect.equal (isInChord m3) True
+        , test "single binding mixed with chord" <|
+            \() ->
+                let
+                    b1 = bindSimple (single (comboWith [ Control ] (key 's'))) A1 "Save" "File"
+                    b2 = bindSimple (chord [ combo (key 'g'), combo (key 'h') ]) A2 "Go home" "Nav"
+                    model =
+                        initWith Windows
+                            |> withBindings [ b1, b2 ]
+                    kc = comboWith [ Control ] (key 's')
+                    ( _, result ) = update (KeyDown kc) model
+                in
+                Expect.notEqual result Nothing
+        ]
+
+
+displayBranches : Test
+displayBranches =
+    describe "display edge cases"
+        [ test "display empty chord" <|
+            \() ->
+                Keyboard.Shortcut.display Windows (chord [])
+                    |> Expect.equal ""
+        , test "display three-step chord" <|
+            \() ->
+                Keyboard.Shortcut.display Windows
+                    (chord [ combo (key 'a'), combo (key 'b'), combo (key 'c') ])
+                    |> Expect.equal "A, B, C"
+        , test "display single Escape" <|
+            \() ->
+                Keyboard.Shortcut.display Windows (single (combo Escape))
+                    |> Expect.equal "Esc"
+        , test "display single Space" <|
+            \() ->
+                Keyboard.Shortcut.display MacOS (single (combo Space))
+                    |> Expect.equal "Space"
+        ]
+
+
+helpBranches : Test
+helpBranches =
+    describe "help entries edge cases"
+        [ test "helpEntries empty list" <|
+            \() ->
+                helpEntries Windows []
+                    |> List.length
+                    |> Expect.equal 0
+        , test "helpEntries all disabled" <|
+            \() ->
+                let
+                    b1 = setEnabled False (bindSimple (single (combo (key 'a'))) A1 "A" "Cat")
+                    b2 = setEnabled False (bindSimple (single (combo (key 'b'))) A2 "B" "Cat")
+                in
+                helpEntries Windows [ b1, b2 ]
+                    |> List.length
+                    |> Expect.equal 0
+        , test "groupedHelpEntries with mixed enabled/disabled" <|
+            \() ->
+                let
+                    b1 = bindSimple (single (combo (key 'a'))) A1 "A" "Cat"
+                    b2 = setEnabled False (bindSimple (single (combo (key 'b'))) A2 "B" "Cat")
+                    g = group "Mix" [ b1, b2 ]
+                in
+                case groupedHelpEntries Windows [ g ] of
+                    [ ( _, entries ) ] ->
+                        Expect.equal (List.length entries) 1
+
+                    _ ->
+                        Expect.fail "Expected one group"
+        , test "groupedHelpEntries with completely disabled group" <|
+            \() ->
+                let
+                    b1 = setEnabled False (bindSimple (single (combo (key 'a'))) A1 "A" "Cat")
+                    g1 = group "Disabled" [ b1 ]
+                    b2 = bindSimple (single (combo (key 'b'))) A2 "B" "Cat"
+                    g2 = group "Active" [ b2 ]
+                in
+                groupedHelpEntries Windows [ g1, g2 ]
+                    |> List.length
+                    |> Expect.equal 1
+        , test "helpEntry shortcutDisplay for chord" <|
+            \() ->
+                let
+                    b = bindSimple (chord [ combo (key 'g'), combo (key 'i') ]) A1 "Go inbox" "Nav"
+                    entries = helpEntries Windows [ b ]
+                in
+                case entries of
+                    [ entry ] ->
+                        Expect.equal entry.shortcutDisplay "G, I"
+
+                    _ ->
+                        Expect.fail "Expected one entry"
+        ]

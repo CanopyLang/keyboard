@@ -1,0 +1,505 @@
+module Test.Coverage exposing (main, tests)
+
+{-| Additional tests targeting coverage gaps across all three modules. -}
+
+import Basics exposing (..)
+import Maybe exposing (Maybe(..))
+import Result exposing (Result(..))
+import Keyboard exposing
+    ( Model, Msg(..), Scope(..), ChordState(..)
+    , initWith, withBindings, withScopedBindings
+    , setScope, update, platform, chordTimeout
+    , setChordTimeout, isInChord, cancelChord
+    , getBindings, trapKeyboard
+    )
+import Keyboard.Key exposing
+    ( Key(..), Modifier(..), KeyCombo, Platform(..)
+    , key, combo, comboWith, resolvePrimary
+    , displayKey, displayModifier, displayCombo
+    , parseCombo, keyFromString, platformFromString
+    , keyEqual, modifierEqual, comboEqual
+    , sortModifiers, normalizeModifiers
+    )
+import Keyboard.Shortcut exposing
+    ( Shortcut(..), Binding, BindingGroup, Conflict, HelpEntry
+    , single, chord, bind, bindSimple, setEnabled
+    , group, detectConflicts, display
+    , helpEntries, groupedHelpEntries, matches
+    , shortcutEqual
+    )
+import Test exposing (..)
+import Expect
+
+
+main : Test
+main =
+    tests
+
+
+type TestMsg
+    = Save
+    | Open
+    | GoHome
+    | GoSettings
+    | Bold
+    | Undo
+    | NoOp
+
+
+tests : Test
+tests =
+    describe "Coverage"
+        [ additionalKeyTests
+        , additionalShortcutTests
+        , additionalKeyboardTests
+        , chordCompletionTests
+        , edgeCaseTests
+        , additionalKeyTests2
+        ]
+
+
+additionalKeyTests : Test
+additionalKeyTests =
+    describe "Key coverage"
+        [ test "displayKey F2" <|
+            \() ->
+                displayKey F2
+                    |> Expect.equal "F2"
+        , test "displayKey F3" <|
+            \() ->
+                displayKey F3
+                    |> Expect.equal "F3"
+        , test "displayKey F4" <|
+            \() ->
+                displayKey F4
+                    |> Expect.equal "F4"
+        , test "displayKey F5" <|
+            \() ->
+                displayKey F5
+                    |> Expect.equal "F5"
+        , test "displayKey F6" <|
+            \() ->
+                displayKey F6
+                    |> Expect.equal "F6"
+        , test "displayKey F7" <|
+            \() ->
+                displayKey F7
+                    |> Expect.equal "F7"
+        , test "displayKey F8" <|
+            \() ->
+                displayKey F8
+                    |> Expect.equal "F8"
+        , test "displayKey F9" <|
+            \() ->
+                displayKey F9
+                    |> Expect.equal "F9"
+        , test "displayKey F10" <|
+            \() ->
+                displayKey F10
+                    |> Expect.equal "F10"
+        , test "displayKey F11" <|
+            \() ->
+                displayKey F11
+                    |> Expect.equal "F11"
+        , test "keyFromString F2" <|
+            \() ->
+                keyFromString "F2"
+                    |> Expect.equal (Just F2)
+        , test "keyFromString F3" <|
+            \() ->
+                keyFromString "F3"
+                    |> Expect.equal (Just F3)
+        , test "keyFromString F4" <|
+            \() ->
+                keyFromString "F4"
+                    |> Expect.equal (Just F4)
+        , test "keyFromString F5" <|
+            \() ->
+                keyFromString "F5"
+                    |> Expect.equal (Just F5)
+        , test "keyFromString F6" <|
+            \() ->
+                keyFromString "F6"
+                    |> Expect.equal (Just F6)
+        , test "keyFromString F7" <|
+            \() ->
+                keyFromString "F7"
+                    |> Expect.equal (Just F7)
+        , test "keyFromString F8" <|
+            \() ->
+                keyFromString "F8"
+                    |> Expect.equal (Just F8)
+        , test "keyFromString F9" <|
+            \() ->
+                keyFromString "F9"
+                    |> Expect.equal (Just F9)
+        , test "keyFromString F10" <|
+            \() ->
+                keyFromString "F10"
+                    |> Expect.equal (Just F10)
+        , test "keyFromString F11" <|
+            \() ->
+                keyFromString "F11"
+                    |> Expect.equal (Just F11)
+        , test "displayModifier PrimaryModifier on Other" <|
+            \() ->
+                displayModifier Other PrimaryModifier
+                    |> Expect.equal "Ctrl"
+        , test "displayModifier Alt on Other" <|
+            \() ->
+                displayModifier Other Alt
+                    |> Expect.equal "Alt"
+        , test "displayModifier Meta on Other" <|
+            \() ->
+                displayModifier Other Meta
+                    |> Expect.equal "Meta"
+        , test "displayModifier Meta on Linux" <|
+            \() ->
+                displayModifier Linux Meta
+                    |> Expect.equal "Meta"
+        , test "parseCombo control+x" <|
+            \() ->
+                case parseCombo "control+x" of
+                    Ok kc ->
+                        Expect.equal (List.length kc.modifiers) 1
+
+                    Err e ->
+                        Expect.fail e
+        , test "parseCombo command+x" <|
+            \() ->
+                case parseCombo "command+x" of
+                    Ok kc ->
+                        Expect.equal (List.length kc.modifiers) 1
+
+                    Err e ->
+                        Expect.fail e
+        , test "parseCombo mod+x" <|
+            \() ->
+                case parseCombo "mod+x" of
+                    Ok kc ->
+                        Expect.equal (List.length kc.modifiers) 1
+
+                    Err e ->
+                        Expect.fail e
+        , test "parseCombo meta+x" <|
+            \() ->
+                case parseCombo "meta+x" of
+                    Ok kc ->
+                        Expect.equal (List.length kc.modifiers) 1
+
+                    Err e ->
+                        Expect.fail e
+        , test "modifierEqual same" <|
+            \() ->
+                modifierEqual Control Control
+                    |> Expect.equal True
+        , test "modifierEqual different" <|
+            \() ->
+                modifierEqual Control Shift
+                    |> Expect.equal False
+        , test "comboEqual no modifiers" <|
+            \() ->
+                comboEqual Windows (combo Enter) (combo Enter)
+                    |> Expect.equal True
+        ]
+
+
+additionalShortcutTests : Test
+additionalShortcutTests =
+    describe "Shortcut coverage"
+        [ test "display chord with single step" <|
+            \() ->
+                display Windows (chord [ combo (key 'g') ])
+                    |> Expect.equal "G"
+        , test "matches chord with modifier on first key" <|
+            \() ->
+                let
+                    s = chord [ comboWith [ Control ] (key 'k'), combo (key 'c') ]
+                    kc = comboWith [ Control ] (key 'k')
+                in
+                matches Windows s kc
+                    |> Expect.equal True
+        , test "shortcutEqual chord different last key" <|
+            \() ->
+                let
+                    a = chord [ combo (key 'g'), combo (key 'h') ]
+                    b = chord [ combo (key 'g'), combo (key 's') ]
+                in
+                shortcutEqual Windows a b
+                    |> Expect.equal False
+        , test "conflict detection chord vs chord" <|
+            \() ->
+                let
+                    b1 = bindSimple (chord [ combo (key 'g'), combo (key 'h') ]) "go home" "Go Home" "Nav"
+                    b2 = bindSimple (chord [ combo (key 'g'), combo (key 'h') ]) "go house" "Go House" "Nav"
+                in
+                detectConflicts Windows [ b1, b2 ]
+                    |> List.length
+                    |> Expect.equal 1
+        , test "no conflict between single and chord" <|
+            \() ->
+                let
+                    b1 = bindSimple (single (combo (key 'g'))) "g action" "G" "Cat"
+                    b2 = bindSimple (chord [ combo (key 'g'), combo (key 'h') ]) "go home" "Go Home" "Nav"
+                in
+                detectConflicts Windows [ b1, b2 ]
+                    |> List.length
+                    |> Expect.equal 0
+        , test "helpEntries with multiple bindings" <|
+            \() ->
+                let
+                    b1 = bindSimple (single (comboWith [ Control ] (key 's'))) "save" "Save" "File"
+                    b2 = bindSimple (single (comboWith [ Control ] (key 'o'))) "open" "Open" "File"
+                    b3 = setEnabled False (bindSimple (single (combo (key 'x'))) "x" "X" "Other")
+                in
+                helpEntries Windows [ b1, b2, b3 ]
+                    |> List.length
+                    |> Expect.equal 2
+        , test "groupedHelpEntries empty group list" <|
+            \() ->
+                groupedHelpEntries Windows []
+                    |> List.length
+                    |> Expect.equal 0
+        , test "bind record construction" <|
+            \() ->
+                let
+                    b = bind
+                        { shortcut = chord [ combo (key 'a'), combo (key 'b') ]
+                        , action = "chord action"
+                        , description = "A then B"
+                        , category = "Custom"
+                        }
+                in
+                Expect.equal b.enabled True
+        ]
+
+
+additionalKeyboardTests : Test
+additionalKeyboardTests =
+    describe "Keyboard coverage"
+        [ test "withScopedBindings replaces same scope" <|
+            \() ->
+                let
+                    b1 = bindSimple (single (comboWith [ Control ] (key 'b'))) Bold "Bold" "Edit"
+                    b2 = bindSimple (single (comboWith [ Control ] (key 'z'))) Undo "Undo" "Edit"
+                    model =
+                        initWith Windows
+                            |> withScopedBindings (Scoped "editor") [ b1 ]
+                            |> withScopedBindings (Scoped "editor") [ b2 ]
+                in
+                getBindings model
+                    |> List.length
+                    |> Expect.equal 1
+        , test "setScope to Global" <|
+            \() ->
+                let
+                    model =
+                        initWith Windows
+                            |> setScope (Scoped "editor")
+                            |> setScope Global
+                            |> withScopedBindings (Scoped "editor") [ bindSimple (single (combo (key 'a'))) Bold "B" "E" ]
+
+                    kc = combo (key 'a')
+                    ( _, result ) = update (KeyDown kc) model
+                in
+                Expect.equal result Nothing
+        , test "multiple scoped bindings different scopes" <|
+            \() ->
+                let
+                    b1 = bindSimple (single (comboWith [ Control ] (key 'b'))) Bold "Bold" "Edit"
+                    b2 = bindSimple (single (comboWith [ Control ] (key 'z'))) Undo "Undo" "Edit"
+                    model =
+                        initWith Windows
+                            |> withScopedBindings (Scoped "editor") [ b1 ]
+                            |> withScopedBindings (Scoped "viewer") [ b2 ]
+                in
+                getBindings model
+                    |> List.length
+                    |> Expect.equal 2
+        , test "unrecognized key produces Space KeyDown" <|
+            \() ->
+                let
+                    model =
+                        initWith Windows
+                            |> withBindings [ bindSimple (single (combo Space)) Save "S" "F" ]
+
+                    kc = { key = Space, modifiers = [] }
+                    ( _, result ) = update (KeyDown kc) model
+                in
+                Expect.notEqual result Nothing
+        ]
+
+
+chordCompletionTests : Test
+chordCompletionTests =
+    describe "chord completion"
+        [ test "complete two-key chord" <|
+            \() ->
+                let
+                    goHome = bindSimple (chord [ combo (key 'g'), combo (key 'h') ]) GoHome "Go home" "Nav"
+                    model =
+                        initWith Windows
+                            |> withBindings [ goHome ]
+
+                    kc1 = combo (key 'g')
+                    ( model2, _ ) = update (KeyDown kc1) model
+
+                    kc2 = combo (key 'h')
+                    ( model3, result ) = update (KeyDown kc2) model2
+                in
+                Expect.notEqual result Nothing
+        , test "disambiguate chords with same prefix" <|
+            \() ->
+                let
+                    goHome = bindSimple (chord [ combo (key 'g'), combo (key 'h') ]) GoHome "Go home" "Nav"
+                    goSettings = bindSimple (chord [ combo (key 'g'), combo (key 's') ]) GoSettings "Go settings" "Nav"
+                    model =
+                        initWith Windows
+                            |> withBindings [ goHome, goSettings ]
+
+                    kc1 = combo (key 'g')
+                    ( model2, _ ) = update (KeyDown kc1) model
+
+                    kc2 = combo (key 's')
+                    ( model3, result ) = update (KeyDown kc2) model2
+                in
+                Expect.notEqual result Nothing
+        , test "chord with global and scoped bindings" <|
+            \() ->
+                let
+                    goHome = bindSimple (chord [ combo (key 'g'), combo (key 'h') ]) GoHome "Go home" "Nav"
+                    model =
+                        initWith Windows
+                            |> withBindings [ goHome ]
+                            |> setScope (Scoped "editor")
+
+                    kc1 = combo (key 'g')
+                    ( model2, _ ) = update (KeyDown kc1) model
+
+                    kc2 = combo (key 'h')
+                    ( _, result ) = update (KeyDown kc2) model2
+                in
+                Expect.notEqual result Nothing
+        ]
+
+
+edgeCaseTests : Test
+edgeCaseTests =
+    describe "edge cases"
+        [ test "empty bindings no match" <|
+            \() ->
+                let
+                    model = initWith Windows
+                    kc = combo (key 'a')
+                    ( _, result ) = update (KeyDown kc) model
+                in
+                Expect.equal result Nothing
+        , test "ChordTimeout when not in chord" <|
+            \() ->
+                let
+                    model = initWith Windows
+                    ( newModel, result ) = update ChordTimeout model
+                in
+                Expect.equal result Nothing
+        , test "cancelChord when not in chord" <|
+            \() ->
+                isInChord (cancelChord (initWith Windows))
+                    |> Expect.equal False
+        , test "getBindings returns all scopes" <|
+            \() ->
+                let
+                    b1 = bindSimple (single (combo (key 'a'))) Save "Save" "File"
+                    b2 = bindSimple (single (combo (key 'b'))) Open "Open" "File"
+                    model =
+                        initWith Windows
+                            |> withBindings [ b1 ]
+                            |> withScopedBindings (Scoped "editor") [ b2 ]
+                in
+                getBindings model
+                    |> List.length
+                    |> Expect.equal 2
+        , test "normalizeModifiers with PrimaryModifier and Meta on Mac" <|
+            \() ->
+                normalizeModifiers MacOS [ PrimaryModifier, Meta ]
+                    |> List.length
+                    |> Expect.equal 1
+        , test "sortModifiers all four modifiers" <|
+            \() ->
+                let
+                    sorted = sortModifiers [ Shift, Alt, PrimaryModifier, Control ]
+                in
+                List.length sorted
+                    |> Expect.equal 4
+        , test "comboEqual with Alt modifier" <|
+            \() ->
+                let
+                    a = comboWith [ Alt ] (key 'f')
+                    b = comboWith [ Alt ] (key 'f')
+                in
+                comboEqual MacOS a b
+                    |> Expect.equal True
+        , test "parseCombo shift+Enter" <|
+            \() ->
+                case parseCombo "shift+Enter" of
+                    Ok kc ->
+                        Expect.equal (keyEqual kc.key Enter) True
+
+                    Err e ->
+                        Expect.fail e
+        ]
+
+
+additionalKeyTests2 : Test
+additionalKeyTests2 =
+    describe "Key coverage 2"
+        [ test "parseCombo Escape key" <|
+            \() ->
+                case parseCombo "Escape" of
+                    Ok kc ->
+                        Expect.equal (keyEqual kc.key Escape) True
+
+                    Err e ->
+                        Expect.fail e
+        , test "parseCombo Tab key" <|
+            \() ->
+                case parseCombo "Tab" of
+                    Ok kc ->
+                        Expect.equal (keyEqual kc.key Tab) True
+
+                    Err e ->
+                        Expect.fail e
+        , test "parseCombo unknown key uppercase" <|
+            \() ->
+                case parseCombo "Q" of
+                    Ok kc ->
+                        Expect.equal (keyEqual kc.key (Character 'Q')) True
+
+                    Err e ->
+                        Expect.fail e
+        , test "parseCombo unknown key in combo" <|
+            \() ->
+                case parseCombo "ctrl+Foobar" of
+                    Err _ ->
+                        Expect.pass
+
+                    Ok _ ->
+                        Expect.fail "Expected error for unknown key"
+        , test "normalizeModifiers empty list" <|
+            \() ->
+                normalizeModifiers MacOS []
+                    |> List.length
+                    |> Expect.equal 0
+        , test "normalizeModifiers single concrete modifier" <|
+            \() ->
+                normalizeModifiers Windows [ Shift ]
+                    |> List.length
+                    |> Expect.equal 1
+        , test "displayCombo with Alt on MacOS" <|
+            \() ->
+                displayCombo MacOS (comboWith [ Alt ] (key 'f'))
+                    |> Expect.equal "Option+F"
+        , test "displayCombo with Alt and Shift" <|
+            \() ->
+                displayCombo Linux (comboWith [ Shift, Alt ] (key 'a'))
+                    |> Expect.equal "Alt+Shift+A"
+        ]

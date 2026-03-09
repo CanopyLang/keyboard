@@ -1,0 +1,387 @@
+module Test.Keyboard exposing (main, tests)
+
+import Basics exposing (..)
+import Maybe exposing (Maybe(..))
+import Keyboard exposing
+    ( Model, Msg(..), Scope(..), ChordState(..)
+    , initWith, withBindings, withScopedBindings
+    , setScope, update, platform, chordTimeout
+    , setChordTimeout, isInChord, cancelChord
+    , getBindings
+    )
+import Keyboard.Key exposing
+    ( Key(..), Modifier(..), KeyCombo, Platform(..)
+    , key, combo, comboWith, comboEqual
+    )
+import Keyboard.Shortcut exposing
+    ( Shortcut(..), Binding
+    , single, chord, bindSimple, setEnabled
+    )
+import Test exposing (..)
+import Expect
+
+
+main : Test
+main =
+    tests
+
+
+type TestMsg
+    = Save
+    | Open
+    | GoHome
+    | GoSettings
+    | Bold
+    | Undo
+
+
+tests : Test
+tests =
+    describe "Keyboard"
+        [ initTests
+        , bindingTests
+        , scopeTests
+        , singleMatchTests
+        , chordMatchTests
+        , chordStateTests
+        , timeoutTests
+        , platformTests
+        , disabledBindingTests
+        ]
+
+
+saveBinding : Binding TestMsg
+saveBinding =
+    bindSimple (single (comboWith [ Control ] (key 's'))) Save "Save" "File"
+
+
+openBinding : Binding TestMsg
+openBinding =
+    bindSimple (single (comboWith [ Control ] (key 'o'))) Open "Open" "File"
+
+
+goHomeBinding : Binding TestMsg
+goHomeBinding =
+    bindSimple (chord [ combo (key 'g'), combo (key 'h') ]) GoHome "Go home" "Nav"
+
+
+goSettingsBinding : Binding TestMsg
+goSettingsBinding =
+    bindSimple (chord [ combo (key 'g'), combo (key 's') ]) GoSettings "Go settings" "Nav"
+
+
+boldBinding : Binding TestMsg
+boldBinding =
+    bindSimple (single (comboWith [ Control ] (key 'b'))) Bold "Bold" "Edit"
+
+
+initTests : Test
+initTests =
+    describe "initWith"
+        [ test "sets platform" <|
+            \() ->
+                platform (initWith MacOS)
+                    |> Expect.equal MacOS
+        , test "starts with no bindings" <|
+            \() ->
+                getBindings (initWith Windows)
+                    |> List.length
+                    |> Expect.equal 0
+        , test "starts not in chord" <|
+            \() ->
+                isInChord (initWith Linux)
+                    |> Expect.equal False
+        , test "default chord timeout is 1500" <|
+            \() ->
+                chordTimeout (initWith MacOS)
+                    |> Expect.equal 1500
+        ]
+
+
+bindingTests : Test
+bindingTests =
+    describe "withBindings"
+        [ test "adds bindings" <|
+            \() ->
+                initWith Windows
+                    |> withBindings [ saveBinding, openBinding ]
+                    |> getBindings
+                    |> List.length
+                    |> Expect.equal 2
+        , test "replaces global bindings" <|
+            \() ->
+                initWith Windows
+                    |> withBindings [ saveBinding, openBinding ]
+                    |> withBindings [ saveBinding ]
+                    |> getBindings
+                    |> List.length
+                    |> Expect.equal 1
+        , test "preserves scoped bindings when replacing global" <|
+            \() ->
+                initWith Windows
+                    |> withScopedBindings (Scoped "editor") [ boldBinding ]
+                    |> withBindings [ saveBinding ]
+                    |> getBindings
+                    |> List.length
+                    |> Expect.equal 2
+        ]
+
+
+scopeTests : Test
+scopeTests =
+    describe "scope management"
+        [ test "global bindings always match" <|
+            \() ->
+                let
+                    model =
+                        initWith Windows
+                            |> withBindings [ saveBinding ]
+
+                    kc = comboWith [ Control ] (key 's')
+                    ( _, result ) = update (KeyDown kc) model
+                in
+                Expect.notEqual result Nothing
+        , test "scoped bindings match when scope is active" <|
+            \() ->
+                let
+                    model =
+                        initWith Windows
+                            |> withScopedBindings (Scoped "editor") [ boldBinding ]
+                            |> setScope (Scoped "editor")
+
+                    kc = comboWith [ Control ] (key 'b')
+                    ( _, result ) = update (KeyDown kc) model
+                in
+                Expect.notEqual result Nothing
+        , test "scoped bindings do not match when scope is inactive" <|
+            \() ->
+                let
+                    model =
+                        initWith Windows
+                            |> withScopedBindings (Scoped "editor") [ boldBinding ]
+                            |> setScope Global
+
+                    kc = comboWith [ Control ] (key 'b')
+                    ( _, result ) = update (KeyDown kc) model
+                in
+                Expect.equal result Nothing
+        , test "scoped bindings do not match different scope" <|
+            \() ->
+                let
+                    model =
+                        initWith Windows
+                            |> withScopedBindings (Scoped "editor") [ boldBinding ]
+                            |> setScope (Scoped "viewer")
+
+                    kc = comboWith [ Control ] (key 'b')
+                    ( _, result ) = update (KeyDown kc) model
+                in
+                Expect.equal result Nothing
+        , test "global bindings match even with active scope" <|
+            \() ->
+                let
+                    model =
+                        initWith Windows
+                            |> withBindings [ saveBinding ]
+                            |> setScope (Scoped "editor")
+
+                    kc = comboWith [ Control ] (key 's')
+                    ( _, result ) = update (KeyDown kc) model
+                in
+                Expect.notEqual result Nothing
+        ]
+
+
+singleMatchTests : Test
+singleMatchTests =
+    describe "single shortcut matching"
+        [ test "matches exact key combo" <|
+            \() ->
+                let
+                    model =
+                        initWith Windows
+                            |> withBindings [ saveBinding ]
+
+                    kc = comboWith [ Control ] (key 's')
+                    ( _, result ) = update (KeyDown kc) model
+                in
+                Expect.notEqual result Nothing
+        , test "does not match wrong key" <|
+            \() ->
+                let
+                    model =
+                        initWith Windows
+                            |> withBindings [ saveBinding ]
+
+                    kc = comboWith [ Control ] (key 'k')
+                    ( _, result ) = update (KeyDown kc) model
+                in
+                Expect.equal result Nothing
+        , test "does not match missing modifier" <|
+            \() ->
+                let
+                    model =
+                        initWith Windows
+                            |> withBindings [ saveBinding ]
+
+                    kc = combo (key 's')
+                    ( _, result ) = update (KeyDown kc) model
+                in
+                Expect.equal result Nothing
+        , test "matches with PrimaryModifier resolution" <|
+            \() ->
+                let
+                    b = bindSimple (single (comboWith [ PrimaryModifier ] (key 's'))) Save "Save" "File"
+                    model =
+                        initWith MacOS
+                            |> withBindings [ b ]
+
+                    kc = comboWith [ Meta ] (key 's')
+                    ( _, result ) = update (KeyDown kc) model
+                in
+                Expect.notEqual result Nothing
+        ]
+
+
+chordMatchTests : Test
+chordMatchTests =
+    describe "chord matching"
+        [ test "first key starts chord" <|
+            \() ->
+                let
+                    model =
+                        initWith Windows
+                            |> withBindings [ goHomeBinding ]
+
+                    kc = combo (key 'g')
+                    ( newModel, result ) = update (KeyDown kc) model
+                in
+                Expect.equal (isInChord newModel) True
+        , test "first key does not match yet" <|
+            \() ->
+                let
+                    model =
+                        initWith Windows
+                            |> withBindings [ goHomeBinding ]
+
+                    kc = combo (key 'g')
+                    ( _, result ) = update (KeyDown kc) model
+                in
+                Expect.equal result Nothing
+        , test "non-matching key does not start chord" <|
+            \() ->
+                let
+                    model =
+                        initWith Windows
+                            |> withBindings [ goHomeBinding ]
+
+                    kc = combo (key 'x')
+                    ( newModel, _ ) = update (KeyDown kc) model
+                in
+                Expect.equal (isInChord newModel) False
+        , test "wrong second key cancels chord" <|
+            \() ->
+                let
+                    model =
+                        initWith Windows
+                            |> withBindings [ goHomeBinding ]
+
+                    kc1 = combo (key 'g')
+                    ( model2, _ ) = update (KeyDown kc1) model
+
+                    kc2 = combo (key 'x')
+                    ( model3, result ) = update (KeyDown kc2) model2
+                in
+                Expect.equal (isInChord model3) False
+        ]
+
+
+chordStateTests : Test
+chordStateTests =
+    describe "chord state"
+        [ test "cancelChord resets to idle" <|
+            \() ->
+                let
+                    model =
+                        initWith Windows
+                            |> withBindings [ goHomeBinding ]
+
+                    kc = combo (key 'g')
+                    ( inChord, _ ) = update (KeyDown kc) model
+                in
+                isInChord (cancelChord inChord)
+                    |> Expect.equal False
+        , test "ChordTimeout resets to idle" <|
+            \() ->
+                let
+                    model =
+                        initWith Windows
+                            |> withBindings [ goHomeBinding ]
+
+                    kc = combo (key 'g')
+                    ( inChord, _ ) = update (KeyDown kc) model
+                    ( afterTimeout, _ ) = update ChordTimeout inChord
+                in
+                isInChord afterTimeout
+                    |> Expect.equal False
+        ]
+
+
+timeoutTests : Test
+timeoutTests =
+    describe "chord timeout"
+        [ test "default is 1500ms" <|
+            \() ->
+                chordTimeout (initWith Windows)
+                    |> Expect.equal 1500
+        , test "can be set to custom value" <|
+            \() ->
+                initWith Windows
+                    |> setChordTimeout 2000
+                    |> chordTimeout
+                    |> Expect.equal 2000
+        ]
+
+
+platformTests : Test
+platformTests =
+    describe "platform"
+        [ test "PlatformDetected updates platform" <|
+            \() ->
+                let
+                    model = initWith Other
+                    ( updated, _ ) = update (PlatformDetected MacOS) model
+                in
+                platform updated
+                    |> Expect.equal MacOS
+        ]
+
+
+disabledBindingTests : Test
+disabledBindingTests =
+    describe "disabled bindings"
+        [ test "disabled binding does not match" <|
+            \() ->
+                let
+                    b = setEnabled False saveBinding
+                    model =
+                        initWith Windows
+                            |> withBindings [ b ]
+
+                    kc = comboWith [ Control ] (key 's')
+                    ( _, result ) = update (KeyDown kc) model
+                in
+                Expect.equal result Nothing
+        , test "disabled chord does not start" <|
+            \() ->
+                let
+                    b = setEnabled False goHomeBinding
+                    model =
+                        initWith Windows
+                            |> withBindings [ b ]
+
+                    kc = combo (key 'g')
+                    ( newModel, _ ) = update (KeyDown kc) model
+                in
+                Expect.equal (isInChord newModel) False
+        ]

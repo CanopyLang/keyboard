@@ -1,0 +1,496 @@
+module Test.Shortcut exposing (main, tests)
+
+import Basics exposing (..)
+import Maybe exposing (Maybe(..))
+import Keyboard.Key exposing
+    ( Key(..), Modifier(..), KeyCombo, Platform(..)
+    , key, combo, comboWith
+    )
+import Keyboard.Shortcut exposing
+    ( Shortcut(..), Binding, BindingGroup, Conflict, HelpEntry
+    , single, chord, bind, bindSimple, setEnabled
+    , group, detectConflicts, display
+    , helpEntries, groupedHelpEntries, matches
+    , shortcutEqual
+    )
+import Test exposing (..)
+import Expect
+
+
+main : Test
+main =
+    tests
+
+
+tests : Test
+tests =
+    describe "Keyboard.Shortcut"
+        [ singleTests
+        , chordTests
+        , bindTests
+        , setEnabledTests
+        , groupTests
+        , displayTests
+        , matchesTests
+        , shortcutEqualTests
+        , conflictDetectionTests
+        , helpEntryTests
+        , groupedHelpEntryTests
+        ]
+
+
+singleTests : Test
+singleTests =
+    describe "single"
+        [ test "creates Single shortcut" <|
+            \() ->
+                let
+                    s = single (comboWith [ Control ] (key 's'))
+                in
+                case s of
+                    Single _ ->
+                        Expect.pass
+
+                    Chord _ ->
+                        Expect.fail "Expected Single"
+        ]
+
+
+chordTests : Test
+chordTests =
+    describe "chord"
+        [ test "creates Chord shortcut" <|
+            \() ->
+                let
+                    s = chord [ combo (key 'g'), combo (key 'i') ]
+                in
+                case s of
+                    Chord combos ->
+                        Expect.equal (List.length combos) 2
+
+                    Single _ ->
+                        Expect.fail "Expected Chord"
+        , test "empty chord" <|
+            \() ->
+                let
+                    s = chord []
+                in
+                case s of
+                    Chord combos ->
+                        Expect.equal (List.length combos) 0
+
+                    Single _ ->
+                        Expect.fail "Expected Chord"
+        ]
+
+
+bindTests : Test
+bindTests =
+    describe "bind"
+        [ test "creates binding with enabled True" <|
+            \() ->
+                let
+                    b = bind
+                        { shortcut = single (combo (key 's'))
+                        , action = "save"
+                        , description = "Save"
+                        , category = "File"
+                        }
+                in
+                Expect.equal b.enabled True
+        , test "preserves description" <|
+            \() ->
+                let
+                    b = bind
+                        { shortcut = single (combo (key 's'))
+                        , action = "save"
+                        , description = "Save document"
+                        , category = "File"
+                        }
+                in
+                Expect.equal b.description "Save document"
+        , test "preserves category" <|
+            \() ->
+                let
+                    b = bind
+                        { shortcut = single (combo (key 's'))
+                        , action = "save"
+                        , description = "Save"
+                        , category = "File"
+                        }
+                in
+                Expect.equal b.category "File"
+        , test "bindSimple creates enabled binding" <|
+            \() ->
+                let
+                    b = bindSimple (single (combo (key 's'))) "save" "Save" "File"
+                in
+                Expect.equal b.enabled True
+        , test "bindSimple preserves description" <|
+            \() ->
+                let
+                    b = bindSimple (single (combo (key 's'))) "save" "Save doc" "File"
+                in
+                Expect.equal b.description "Save doc"
+        ]
+
+
+setEnabledTests : Test
+setEnabledTests =
+    describe "setEnabled"
+        [ test "can disable a binding" <|
+            \() ->
+                let
+                    b = bindSimple (single (combo (key 's'))) "save" "Save" "File"
+                    disabled = setEnabled False b
+                in
+                Expect.equal disabled.enabled False
+        , test "can re-enable a binding" <|
+            \() ->
+                let
+                    b = bindSimple (single (combo (key 's'))) "save" "Save" "File"
+                    disabled = setEnabled False b
+                    reEnabled = setEnabled True disabled
+                in
+                Expect.equal reEnabled.enabled True
+        , test "preserves other fields" <|
+            \() ->
+                let
+                    b = bindSimple (single (combo (key 's'))) "save" "Save" "File"
+                    disabled = setEnabled False b
+                in
+                Expect.equal disabled.description "Save"
+        ]
+
+
+groupTests : Test
+groupTests =
+    describe "group"
+        [ test "creates group with name" <|
+            \() ->
+                let
+                    g = group "File" []
+                in
+                Expect.equal g.name "File"
+        , test "creates group with bindings" <|
+            \() ->
+                let
+                    b = bindSimple (single (combo (key 's'))) "save" "Save" "File"
+                    g = group "File" [ b ]
+                in
+                Expect.equal (List.length g.bindings) 1
+        ]
+
+
+displayTests : Test
+displayTests =
+    describe "display"
+        [ test "single shortcut displays key combo" <|
+            \() ->
+                display MacOS (single (comboWith [ PrimaryModifier ] (key 's')))
+                    |> Expect.equal "Cmd+S"
+        , test "single shortcut on Windows" <|
+            \() ->
+                display Windows (single (comboWith [ PrimaryModifier ] (key 's')))
+                    |> Expect.equal "Ctrl+S"
+        , test "chord displays combos separated by comma" <|
+            \() ->
+                display MacOS (chord [ combo (key 'g'), combo (key 'i') ])
+                    |> Expect.equal "G, I"
+        , test "chord with modifiers" <|
+            \() ->
+                display MacOS (chord [ comboWith [ PrimaryModifier ] (key 'k'), combo (key 'c') ])
+                    |> Expect.equal "Cmd+K, C"
+        , test "named key shortcut" <|
+            \() ->
+                display MacOS (single (combo Escape))
+                    |> Expect.equal "Esc"
+        ]
+
+
+matchesTests : Test
+matchesTests =
+    describe "matches"
+        [ test "single shortcut matches exact combo" <|
+            \() ->
+                let
+                    s = single (comboWith [ Control ] (key 's'))
+                    kc = comboWith [ Control ] (key 's')
+                in
+                matches Windows s kc
+                    |> Expect.equal True
+        , test "single shortcut does not match different key" <|
+            \() ->
+                let
+                    s = single (comboWith [ Control ] (key 's'))
+                    kc = comboWith [ Control ] (key 'k')
+                in
+                matches Windows s kc
+                    |> Expect.equal False
+        , test "chord matches first combo" <|
+            \() ->
+                let
+                    s = chord [ combo (key 'g'), combo (key 'i') ]
+                    kc = combo (key 'g')
+                in
+                matches Windows s kc
+                    |> Expect.equal True
+        , test "chord does not match second combo directly" <|
+            \() ->
+                let
+                    s = chord [ combo (key 'g'), combo (key 'i') ]
+                    kc = combo (key 'i')
+                in
+                matches Windows s kc
+                    |> Expect.equal False
+        , test "PrimaryModifier resolves for matching" <|
+            \() ->
+                let
+                    s = single (comboWith [ PrimaryModifier ] (key 's'))
+                    kc = comboWith [ Meta ] (key 's')
+                in
+                matches MacOS s kc
+                    |> Expect.equal True
+        , test "empty chord does not match anything" <|
+            \() ->
+                let
+                    s = chord []
+                    kc = combo (key 'a')
+                in
+                matches Windows s kc
+                    |> Expect.equal False
+        ]
+
+
+shortcutEqualTests : Test
+shortcutEqualTests =
+    describe "shortcutEqual"
+        [ test "identical singles are equal" <|
+            \() ->
+                let
+                    a = single (comboWith [ Control ] (key 's'))
+                    b = single (comboWith [ Control ] (key 's'))
+                in
+                shortcutEqual Windows a b
+                    |> Expect.equal True
+        , test "different singles are not equal" <|
+            \() ->
+                let
+                    a = single (comboWith [ Control ] (key 's'))
+                    b = single (comboWith [ Control ] (key 'k'))
+                in
+                shortcutEqual Windows a b
+                    |> Expect.equal False
+        , test "identical chords are equal" <|
+            \() ->
+                let
+                    a = chord [ combo (key 'g'), combo (key 'i') ]
+                    b = chord [ combo (key 'g'), combo (key 'i') ]
+                in
+                shortcutEqual Windows a b
+                    |> Expect.equal True
+        , test "different chords are not equal" <|
+            \() ->
+                let
+                    a = chord [ combo (key 'g'), combo (key 'i') ]
+                    b = chord [ combo (key 'g'), combo (key 's') ]
+                in
+                shortcutEqual Windows a b
+                    |> Expect.equal False
+        , test "single and chord are not equal" <|
+            \() ->
+                let
+                    a = single (combo (key 'g'))
+                    b = chord [ combo (key 'g'), combo (key 'i') ]
+                in
+                shortcutEqual Windows a b
+                    |> Expect.equal False
+        , test "chords of different length are not equal" <|
+            \() ->
+                let
+                    a = chord [ combo (key 'g') ]
+                    b = chord [ combo (key 'g'), combo (key 'i') ]
+                in
+                shortcutEqual Windows a b
+                    |> Expect.equal False
+        , test "PrimaryModifier resolves for chord equality" <|
+            \() ->
+                let
+                    a = chord [ comboWith [ PrimaryModifier ] (key 'k'), combo (key 'c') ]
+                    b = chord [ comboWith [ Meta ] (key 'k'), combo (key 'c') ]
+                in
+                shortcutEqual MacOS a b
+                    |> Expect.equal True
+        ]
+
+
+conflictDetectionTests : Test
+conflictDetectionTests =
+    describe "detectConflicts"
+        [ test "no conflicts with distinct shortcuts" <|
+            \() ->
+                let
+                    b1 = bindSimple (single (comboWith [ Control ] (key 's'))) "save" "Save" "File"
+                    b2 = bindSimple (single (comboWith [ Control ] (key 'o'))) "open" "Open" "File"
+                in
+                detectConflicts Windows [ b1, b2 ]
+                    |> List.length
+                    |> Expect.equal 0
+        , test "detects conflict with duplicate shortcut" <|
+            \() ->
+                let
+                    b1 = bindSimple (single (comboWith [ Control ] (key 's'))) "save" "Save" "File"
+                    b2 = bindSimple (single (comboWith [ Control ] (key 's'))) "sync" "Sync" "File"
+                in
+                detectConflicts Windows [ b1, b2 ]
+                    |> List.length
+                    |> Expect.equal 1
+        , test "detects PrimaryModifier conflicts" <|
+            \() ->
+                let
+                    b1 = bindSimple (single (comboWith [ PrimaryModifier ] (key 's'))) "save" "Save" "File"
+                    b2 = bindSimple (single (comboWith [ Meta ] (key 's'))) "sync" "Sync" "File"
+                in
+                detectConflicts MacOS [ b1, b2 ]
+                    |> List.length
+                    |> Expect.equal 1
+        , test "disabled bindings are excluded" <|
+            \() ->
+                let
+                    b1 = bindSimple (single (comboWith [ Control ] (key 's'))) "save" "Save" "File"
+                    b2 = setEnabled False (bindSimple (single (comboWith [ Control ] (key 's'))) "sync" "Sync" "File")
+                in
+                detectConflicts Windows [ b1, b2 ]
+                    |> List.length
+                    |> Expect.equal 0
+        , test "multiple conflicts detected" <|
+            \() ->
+                let
+                    b1 = bindSimple (single (combo (key 'a'))) "a1" "A1" "Cat"
+                    b2 = bindSimple (single (combo (key 'a'))) "a2" "A2" "Cat"
+                    b3 = bindSimple (single (combo (key 'b'))) "b1" "B1" "Cat"
+                    b4 = bindSimple (single (combo (key 'b'))) "b2" "B2" "Cat"
+                in
+                detectConflicts Windows [ b1, b2, b3, b4 ]
+                    |> List.length
+                    |> Expect.equal 2
+        , test "conflict record has correct descriptions" <|
+            \() ->
+                let
+                    b1 = bindSimple (single (combo (key 'x'))) "x1" "First" "Cat"
+                    b2 = bindSimple (single (combo (key 'x'))) "x2" "Second" "Cat"
+                    conflicts = detectConflicts Windows [ b1, b2 ]
+                in
+                case conflicts of
+                    [ c ] ->
+                        Expect.equal c.description1 "First"
+
+                    _ ->
+                        Expect.fail "Expected exactly one conflict"
+        ]
+
+
+helpEntryTests : Test
+helpEntryTests =
+    describe "helpEntries"
+        [ test "generates entries for enabled bindings" <|
+            \() ->
+                let
+                    b = bindSimple (single (comboWith [ PrimaryModifier ] (key 's'))) "save" "Save" "File"
+                in
+                helpEntries MacOS [ b ]
+                    |> List.length
+                    |> Expect.equal 1
+        , test "excludes disabled bindings" <|
+            \() ->
+                let
+                    b = setEnabled False (bindSimple (single (combo (key 's'))) "save" "Save" "File")
+                in
+                helpEntries MacOS [ b ]
+                    |> List.length
+                    |> Expect.equal 0
+        , test "entry has correct shortcut display" <|
+            \() ->
+                let
+                    b = bindSimple (single (comboWith [ PrimaryModifier ] (key 's'))) "save" "Save" "File"
+                    entries = helpEntries MacOS [ b ]
+                in
+                case entries of
+                    [ entry ] ->
+                        Expect.equal entry.shortcutDisplay "Cmd+S"
+
+                    _ ->
+                        Expect.fail "Expected one entry"
+        , test "entry has correct description" <|
+            \() ->
+                let
+                    b = bindSimple (single (combo (key 'h'))) "help" "Show help" "View"
+                    entries = helpEntries Windows [ b ]
+                in
+                case entries of
+                    [ entry ] ->
+                        Expect.equal entry.description "Show help"
+
+                    _ ->
+                        Expect.fail "Expected one entry"
+        , test "entry has correct category" <|
+            \() ->
+                let
+                    b = bindSimple (single (combo (key 'h'))) "help" "Show help" "View"
+                    entries = helpEntries Windows [ b ]
+                in
+                case entries of
+                    [ entry ] ->
+                        Expect.equal entry.category "View"
+
+                    _ ->
+                        Expect.fail "Expected one entry"
+        ]
+
+
+groupedHelpEntryTests : Test
+groupedHelpEntryTests =
+    describe "groupedHelpEntries"
+        [ test "generates grouped entries" <|
+            \() ->
+                let
+                    b1 = bindSimple (single (comboWith [ Control ] (key 's'))) "save" "Save" "File"
+                    g1 = group "File" [ b1 ]
+                in
+                groupedHelpEntries Windows [ g1 ]
+                    |> List.length
+                    |> Expect.equal 1
+        , test "excludes empty groups" <|
+            \() ->
+                let
+                    b1 = setEnabled False (bindSimple (single (combo (key 's'))) "save" "Save" "File")
+                    g1 = group "File" [ b1 ]
+                in
+                groupedHelpEntries Windows [ g1 ]
+                    |> List.length
+                    |> Expect.equal 0
+        , test "multiple groups" <|
+            \() ->
+                let
+                    b1 = bindSimple (single (comboWith [ Control ] (key 's'))) "save" "Save" "File"
+                    b2 = bindSimple (single (combo (key 'h'))) "help" "Help" "View"
+                    g1 = group "File" [ b1 ]
+                    g2 = group "View" [ b2 ]
+                in
+                groupedHelpEntries Windows [ g1, g2 ]
+                    |> List.length
+                    |> Expect.equal 2
+        , test "group name is preserved" <|
+            \() ->
+                let
+                    b1 = bindSimple (single (combo (key 's'))) "save" "Save" "File"
+                    g1 = group "File Operations" [ b1 ]
+                    result = groupedHelpEntries Windows [ g1 ]
+                in
+                case result of
+                    [ ( name, _ ) ] ->
+                        Expect.equal name "File Operations"
+
+                    _ ->
+                        Expect.fail "Expected one group"
+        ]
