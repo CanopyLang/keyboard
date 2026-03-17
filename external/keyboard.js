@@ -17,7 +17,7 @@
  * @canopy-type () -> String
  * @name detectPlatform
  */
-function detectPlatform()
+function detectPlatform(_v)
 {
     if (typeof navigator === 'undefined')
     {
