@@ -10,6 +10,7 @@ module Keyboard exposing
   , setScope
   , subscriptions
   , update
+  , chordTimeoutCmd
   , platform
   , chordTimeout
   , setChordTimeout
@@ -35,7 +36,7 @@ your application's messages directly.
 @docs withBindings, withScopedBindings, setScope, setChordTimeout
 
 # TEA Integration
-@docs Msg, subscriptions, update
+@docs Msg, subscriptions, update, chordTimeoutCmd
 
 # Queries
 @docs platform, chordTimeout, isInChord, cancelChord, getBindings
@@ -52,6 +53,8 @@ import Browser.Events
 import Html
 import Html.Events
 import Json.Decode as Decode
+import Process
+import Task
 import Keyboard.Key exposing
     ( Key(..), Modifier(..), KeyCombo, Platform(..)
     , keyFromString, platformFromString, comboEqual
@@ -548,6 +551,45 @@ cancelChord (Model m) =
 getBindings : Model msg -> List (Binding msg)
 getBindings (Model m) =
     List.map (\(ScopedBinding _ binding) -> binding) m.scopedBindings
+
+
+{-| Produce a `Cmd` that fires `ChordTimeout` after the configured
+timeout when a chord sequence is in progress. Call this alongside
+`update` in your application's `update` function so that incomplete
+chord sequences expire automatically.
+
+If the model is not in a chord (`isInChord model == False`), returns
+`Cmd.none`.
+
+If multiple calls fire while already in a chord, each fires a
+`ChordTimeout` message. All are harmless — `ChordTimeout` on an idle
+model is a no-op.
+
+    update msg model =
+        case msg of
+            KeyboardMsg keyMsg ->
+                let
+                    ( kb, maybeAction ) =
+                        Keyboard.update keyMsg model.keyboard
+
+                    timeoutCmd =
+                        Keyboard.chordTimeoutCmd kb
+                            |> Cmd.map KeyboardMsg
+                in
+                ( { model | keyboard = kb }
+                , Cmd.batch [ timeoutCmd, ... ]
+                )
+
+-}
+chordTimeoutCmd : Model msg -> Cmd (Msg msg)
+chordTimeoutCmd (Model m) =
+    case m.chordState of
+        Idle ->
+            Cmd.none
+
+        InChord _ ->
+            Task.perform (\_ -> ChordTimeout)
+                (Process.sleep (toFloat m.chordTimeoutMs))
 
 
 {-| An Html.Attribute that stops keyboard events from propagating

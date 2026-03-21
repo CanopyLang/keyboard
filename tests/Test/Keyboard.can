@@ -9,6 +9,7 @@ import Keyboard exposing
     , setChordTimeout, isInChord, cancelChord
     , getBindings
     )
+import Keyboard as Keyboard
 import Keyboard.Key exposing
     ( Key(..), Modifier(..), KeyCombo, Platform(..)
     , key, combo, comboWith, comboEqual
@@ -340,6 +341,37 @@ timeoutTests =
                     |> setChordTimeout 2000
                     |> chordTimeout
                     |> Expect.equal 2000
+        , test "chordTimeoutCmd returns Cmd.none when idle" <|
+            \() ->
+                let
+                    model =
+                        initWith Windows
+                            |> withBindings [ goHomeBinding ]
+
+                    -- Model starts idle, so chordTimeoutCmd should return Cmd.none
+                    cmd =
+                        Keyboard.chordTimeoutCmd model
+                in
+                cmd
+                    |> Expect.equal Cmd.none
+        , test "chordTimeoutCmd returns non-none cmd when in chord" <|
+            \() ->
+                let
+                    model =
+                        initWith Windows
+                            |> withBindings [ goHomeBinding ]
+
+                    kc =
+                        combo (key 'g')
+
+                    ( inChordModel, _ ) =
+                        update (KeyDown kc) model
+
+                    cmd =
+                        Keyboard.chordTimeoutCmd inChordModel
+                in
+                cmd
+                    |> Expect.notEqual Cmd.none
         ]
 
 
